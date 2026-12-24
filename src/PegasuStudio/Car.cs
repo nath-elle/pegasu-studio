@@ -42,3 +42,42 @@ public static class Car
             .FirstOrDefault(Directory.Exists);
     }
 }
+
+public sealed class CarInfo
+{
+    public string Folder { get; init; } = "";
+    public string Id => Path.GetFileName(Folder);
+    public string Name { get; init; } = "";
+    public string Brand { get; init; } = "";
+    public string Weight { get; init; } = "";
+    public List<string> Skins { get; init; } = new();
+    public bool PackedData { get; init; }
+    public bool Favorite => Settings.Current.Favorites.Contains(Id);
+    public string Title => (Favorite ? "★ " : "") + Name;
+    public string Subtitle => $"{(Weight.Length > 0 ? Weight : L.T("peso ?", "weight ?"))} · {Skins.Count} skins" +
+        (PackedData ? L.T(" · 🔒 dados empacotados", " · 🔒 packed data") : "");
+
+    public static List<CarInfo> Scan(string carsFolder)
+    {
+        var cars = new List<CarInfo>();
+        foreach (var folder in Directory.GetDirectories(carsFolder))
+        {
+            try
+            {
+                if (Car.MainModel(folder) == null) continue;
+                var ui = Path.Combine(folder, "ui", "ui_car.json");
+                cars.Add(new CarInfo
+                {
+                    Folder = folder,
+                    Name = Car.Field(ui, "name") ?? Path.GetFileName(folder),
+                    Brand = Car.Field(ui, "brand") ?? "?",
+                    Weight = Car.Field(ui, "weight") ?? "",
+                    Skins = Car.Skins(folder),
+                    PackedData = File.Exists(Path.Combine(folder, "data.acd"))
+                });
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        return cars.OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+}

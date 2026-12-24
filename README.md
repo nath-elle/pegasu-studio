@@ -2,11 +2,13 @@
 
 Editor de skins para Assetto Corsa (Windows). / Assetto Corsa skin editor (Windows).
 
-## Versão 0.1 (prova de conceito / proof of concept)
-- Abre a pasta de um carro e mostra o modelo com a skin escolhida
-- Modo sem textura; girar, zoom e FOV (Ctrl + scroll)
+## Versão 0.2
+- Home com lista de carros, busca, filtros e favoritos
+- Abas como no navegador (Ctrl+T abre, Ctrl+W fecha)
+- Acha a pasta do jogo sozinho; português e inglês
+- Visualizador 3D com troca de skin e modo sem textura
 - Somente leitura: não altera nenhum arquivo do jogo
-- Ainda não há pintura, abas nem Home
+- Ainda não há pintura
 
 ## Baixar o programa
 Aba **Actions** → execução mais recente com ✓ → **Artifacts** → `PEGASU-Studio-win64`.

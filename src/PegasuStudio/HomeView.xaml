@@ -1,0 +1,41 @@
+<UserControl x:Class="PegasuStudio.HomeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <DockPanel Margin="16">
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+      <Button x:Name="FolderButton" DockPanel.Dock="Right" Click="ChangeFolder"/>
+      <Button x:Name="PublishButton" DockPanel.Dock="Right" Margin="0,0,8,0" Click="ShowPublish"/>
+      <Button x:Name="WheelsButton" DockPanel.Dock="Right" Margin="0,0,8,0" Click="ShowWheels"/>
+      <TextBlock Text="PEGASU Studio" FontSize="24" FontWeight="SemiBold" Foreground="#BFE3FF"/>
+    </DockPanel>
+    <DockPanel DockPanel.Dock="Left" Width="180" Margin="0,0,12,0">
+      <ListBox x:Name="Filters" SelectionChanged="FilterChanged"/>
+    </DockPanel>
+    <Border DockPanel.Dock="Right" Width="300" Margin="12,0,0,0" CornerRadius="14" Background="#1A212C" Padding="12">
+      <DockPanel>
+        <TextBlock x:Name="CarTitle" DockPanel.Dock="Top" Foreground="#EAF4FF" FontSize="16" TextWrapping="Wrap"/>
+        <Button x:Name="FavoriteButton" DockPanel.Dock="Top" Margin="0,10" Click="ToggleFavorite"/>
+        <Button x:Name="OpenButton" DockPanel.Dock="Bottom" Margin="0,10,0,0" Background="#2F6FAE" Click="OpenClicked"/>
+        <Image x:Name="Preview" DockPanel.Dock="Bottom" Height="155" Margin="0,8,0,0"/>
+        <ListBox x:Name="SkinList" SelectionChanged="SkinSelected" MouseDoubleClick="OpenClicked"/>
+      </DockPanel>
+    </Border>
+    <DockPanel>
+      <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
+        <TextBox x:Name="Search" TextChanged="FilterChanged"/>
+        <TextBlock x:Name="SearchHint" Foreground="#6F859C" IsHitTestVisible="False" Margin="14,0" VerticalAlignment="Center"/>
+      </Grid>
+      <TextBlock x:Name="Status" DockPanel.Dock="Bottom" Foreground="#6F859C" Margin="4,8,0,0"/>
+      <ListBox x:Name="Cars" SelectionChanged="CarSelected" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <StackPanel>
+              <TextBlock Text="{Binding Title}" Foreground="#EAF4FF" FontSize="14"/>
+              <TextBlock Text="{Binding Subtitle}" Foreground="#8AA0B8" FontSize="11"/>
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </DockPanel>
+  </DockPanel>
+</UserControl>

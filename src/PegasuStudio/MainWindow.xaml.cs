@@ -1,157 +1,157 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Media3D;
 
 namespace PegasuStudio;
 
 public partial class MainWindow : Window
 {
-    private Kn5Model? _model;
-    private string _folder = "";
-    private double _yaw = 0.7, _pitch = 0.25, _distance = 7;
-    private Point _last;
+    private readonly List<UserControl> _tabs = new();
+    private UserControl? _active;
 
     public MainWindow()
     {
         InitializeComponent();
-        Info.Text = "Arraste para girar · Scroll = zoom · Ctrl + scroll = FOV";
-        UpdateCamera();
+        SourceInitialized += (_, _) => DarkTitleBar();
+        LanguageButton.Content = Settings.Current.Language.ToUpperInvariant();
+        KeyDown += Shortcuts;
+        ContentRendered += (_, _) => FirstRun();
+        if (Settings.Current.CarsFolder == null || !Directory.Exists(Settings.Current.CarsFolder))
+        {
+            Settings.Current.CarsFolder = Car.FindCarsFolder();
+            Settings.Current.Save();
+        }
+        NewHome();
     }
 
-    private void OpenCar(object sender, RoutedEventArgs e)
+    private bool _asked;
+
+    private void FirstRun()
     {
-        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Escolha a pasta de um carro" };
-        var cars = Car.FindCarsFolder();
-        if (cars != null) dialog.InitialDirectory = cars;
-        if (dialog.ShowDialog() != true) return;
-
-        try
-        {
-            var kn5 = Car.MainModel(dialog.FolderName) ?? throw new FileNotFoundException("Nenhum .kn5 nesta pasta.");
-            _model = Kn5Model.Load(kn5);
-            _folder = dialog.FolderName;
-            SkinBox.ItemsSource = Car.Skins(_folder);
-            SkinBox.SelectedIndex = SkinBox.Items.Count > 0 ? 0 : -1;
-            if (SkinBox.Items.Count == 0) Render();
-
-            var ui = Path.Combine(_folder, "ui", "ui_car.json");
-            var data = File.Exists(Path.Combine(_folder, "data.acd")) ? "dados empacotados (data.acd)" : "dados abertos";
-            Info.Text = $"{Car.Field(ui, "name") ?? Path.GetFileName(_folder)} · {Car.Field(ui, "weight") ?? "peso ?"} · {data}";
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Não foi possível abrir o carro");
-        }
+        if (_asked) return;
+        _asked = true;
+        if (Settings.Current.CarsFolder == null) AskFolder();
     }
 
-    private void SkinChanged(object sender, RoutedEventArgs e) => Render();
-
-    private void Render()
+    private async void AskFolder()
     {
-        if (_model == null) return;
-        try
+        var dialog = new Microsoft.Win32.OpenFolderDialog
         {
-            Cursor = Cursors.Wait;
-            var skin = SkinBox.SelectedItem is string s ? Path.Combine(_folder, "skins", s) : null;
-            var cache = new Dictionary<int, (Material, bool)>();
-            var opaque = new Model3DGroup();
-            var glass = new Model3DGroup();
-
-            foreach (var mesh in _model.Meshes)
-            {
-                if (!cache.TryGetValue(mesh.MaterialId, out var material))
-                    cache[mesh.MaterialId] = material = BuildMaterial(mesh.MaterialId, skin);
-
-                var geometry = new MeshGeometry3D
-                {
-                    Positions = new Point3DCollection(mesh.Positions.Select(p => new Point3D(p.X, p.Y, p.Z))),
-                    Normals = new Vector3DCollection(mesh.Normals.Select(n => new Vector3D(n.X, n.Y, n.Z))),
-                    TextureCoordinates = new PointCollection(mesh.Uvs.Select(u => new Point(u.X, u.Y))),
-                    TriangleIndices = new Int32Collection(mesh.Indices.Select(i => (int)i))
-                };
-                (material.Item2 ? glass : opaque).Children.Add(
-                    new GeometryModel3D(geometry, material.Item1) { BackMaterial = material.Item1 });
-            }
-
-            opaque.Children.Add(glass); // transparent parts must be drawn last
-            CarVisual.Content = opaque;
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Erro ao desenhar");
-        }
-        finally { Cursor = null; }
-    }
-
-    private (Material, bool) BuildMaterial(int id, string? skin)
-    {
-        var plain = new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(160, 165, 172)));
-        if (id < 0 || id >= _model!.Materials.Count) return (plain, false);
-        var m = _model.Materials[id];
-        var transparent = m.BlendMode == 1;
-        if (BareBox.IsChecked == true) return (plain, false);
-
-        var diffuse = Texture(m, "txDiffuse", skin);
-        if (diffuse == null) return (plain, false);
-        if (!transparent && m.Props.GetValueOrDefault("useDetail") > 0.5f && Texture(m, "txDetail", skin) is { } detail)
-            diffuse = diffuse.WithDetail(detail, m.Props.GetValueOrDefault("detailUVMultiplier", 1));
-
-        var brush = new ImageBrush(diffuse.ToBitmap(transparent || m.AlphaTested))
-        {
-            TileMode = TileMode.Tile,
-            ViewportUnits = BrushMappingMode.Absolute,
-            Viewport = new Rect(0, 0, 1, 1)
+            Title = L.T("Escolha a pasta do Assetto Corsa", "Choose the Assetto Corsa folder")
         };
-        return (new DiffuseMaterial(brush), transparent);
+        if (dialog.ShowDialog() != true) return;
+        var chosen = dialog.FolderName;
+        foreach (var candidate in new[] { Path.Combine(chosen, "content", "cars"), Path.Combine(chosen, "cars"), chosen })
+        {
+            if (!Directory.Exists(candidate) || !Path.GetFileName(candidate).Equals("cars", StringComparison.OrdinalIgnoreCase)) continue;
+            Settings.Current.CarsFolder = candidate;
+            Settings.Current.Save();
+            foreach (var tab in _tabs)
+                if (tab is HomeView home) await home.Reload();
+            return;
+        }
+        MessageBox.Show(this, L.T("Essa pasta não parece ser do Assetto Corsa.", "That does not look like the Assetto Corsa folder."));
     }
 
-    // A file in the skin folder with the same name replaces the texture inside the KN5.
-    private Pixels? Texture(Kn5Material m, string slot, string? skin)
+    private void NewHome()
     {
-        if (!m.Textures.TryGetValue(slot, out var name)) return null;
-        var file = skin == null ? null : Path.Combine(skin, Path.GetFileName(name));
-        if (file != null && File.Exists(file)) return Pixels.Decode(File.ReadAllBytes(file));
-        return _model!.Textures.TryGetValue(name, out var data) ? Pixels.Decode(data) : null;
+        var home = new HomeView();
+        home.OpenRequested += (car, skin) =>
+        {
+            var view = new CarView(car, skin);
+            view.TitleChanged += _ => DrawTabs();
+            Add(view);
+        };
+        home.FolderChangeRequested += AskFolder;
+        Add(home);
     }
 
-    private void DragStart(object sender, MouseButtonEventArgs e)
+    private void Add(UserControl tab)
     {
-        _last = e.GetPosition(Stage);
-        Stage.CaptureMouse();
+        _tabs.Add(tab);
+        Select(tab);
     }
 
-    private void DragEnd(object sender, MouseButtonEventArgs e) => Stage.ReleaseMouseCapture();
-
-    private void Drag(object sender, MouseEventArgs e)
+    private void Select(UserControl tab)
     {
-        if (!Stage.IsMouseCaptured) return;
-        var p = e.GetPosition(Stage);
-        _yaw -= (p.X - _last.X) * 0.008;
-        _pitch = Math.Clamp(_pitch + (p.Y - _last.Y) * 0.006, -1.4, 1.4);
-        _last = p;
-        UpdateCamera();
+        _active = tab;
+        Body.Content = tab;
+        DrawTabs();
     }
 
-    private void Wheel(object sender, MouseWheelEventArgs e)
+    private void Close(UserControl tab)
     {
-        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
-            Camera.FieldOfView = Math.Clamp(Camera.FieldOfView - Math.Sign(e.Delta) * 3, 5, 100);
-        else
-            _distance = Math.Clamp(_distance * (e.Delta > 0 ? 0.88 : 1.14), 0.1, 60);
-        UpdateCamera();
+        var index = _tabs.IndexOf(tab);
+        _tabs.Remove(tab);
+        if (_tabs.Count == 0) NewHome();
+        else if (_active == tab) Select(_tabs[Math.Min(index, _tabs.Count - 1)]);
+        else DrawTabs();
     }
 
-    private void UpdateCamera()
+    private void DrawTabs()
     {
-        var target = new Point3D(0, 0.55, 0);
-        var offset = new Vector3D(Math.Sin(_yaw) * Math.Cos(_pitch), Math.Sin(_pitch), Math.Cos(_yaw) * Math.Cos(_pitch)) * _distance;
-        Camera.Position = target + offset;
-        Camera.LookDirection = -offset;
-        Camera.UpDirection = new Vector3D(0, 1, 0);
+        TabStrip.Children.Clear();
+        foreach (var tab in _tabs)
+        {
+            var target = tab;
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            row.Children.Add(new TextBlock
+            {
+                Text = tab is CarView car ? car.TabTitle : "Home",
+                MaxWidth = 220,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            var close = new TextBlock { Text = "  ✕", Opacity = 0.6, Cursor = Cursors.Hand };
+            close.MouseLeftButtonDown += (_, e) => { e.Handled = true; Close(target); };
+            close.MouseLeftButtonUp += (_, e) => e.Handled = true;
+            row.Children.Add(close);
+
+            var button = new Button { Content = row, Margin = new Thickness(0, 0, 4, 0) };
+            button.Background = new SolidColorBrush(tab == _active ? Color.FromRgb(0x2F, 0x6F, 0xAE) : Color.FromRgb(0x1A, 0x21, 0x2C));
+            button.Click += (_, _) => Select(target);
+            TabStrip.Children.Add(button);
+        }
+        var plus = new Button { Content = "+" };
+        plus.Click += (_, _) => NewHome();
+        TabStrip.Children.Add(plus);
+    }
+
+    private void Shortcuts(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.Modifiers != ModifierKeys.Control) return;
+        if (e.Key == Key.T) NewHome();
+        else if (e.Key == Key.W && _active != null) Close(_active);
+        else return;
+        e.Handled = true;
+    }
+
+    private void ToggleLanguage(object sender, RoutedEventArgs e)
+    {
+        Settings.Current.Language = Settings.Current.Language == "pt" ? "en" : "pt";
+        Settings.Current.Save();
+        LanguageButton.Content = Settings.Current.Language.ToUpperInvariant();
+        foreach (var tab in _tabs)
+        {
+            if (tab is HomeView home) home.ApplyLanguage();
+            if (tab is CarView car) car.ApplyLanguage();
+        }
+    }
+
+    private void ShowSettings(object sender, RoutedEventArgs e) =>
+        MessageBox.Show(this, L.T("Ainda não há opções aqui.", "No options here yet."), L.T("Configurações", "Settings"));
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+    private void DarkTitleBar()
+    {
+        var on = 1;
+        DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref on, sizeof(int));
     }
 }
