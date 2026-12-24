@@ -21,12 +21,15 @@ public partial class CarView : UserControl
     private Point3D _target = new(0, 0.55, 0);
     private readonly Dictionary<GeometryModel3D, Kn5Mesh> _parts = new();
     private GeometryModel3D? _selected;
-    private bool _free, _moving;
+    private bool _free, _moving, _firstPerson = true;
+    private string? _skin;
+    private int _frames;
+    private TimeSpan _lastFrame, _fpsSince;
     private readonly System.Diagnostics.Stopwatch _clock = new();
     private Material? _selectedMaterial;
 
     public event Action<string>? TitleChanged;
-    public string TabTitle => SkinBox.SelectedItem is string s ? $"{_car.Name} · {s}" : _car.Name;
+    public string TabTitle => _skin != null ? $"{_car.Name} · {_skin}" : _car.Name;
 
     public CarView(CarInfo car, string? skin)
     {
@@ -35,19 +38,25 @@ public partial class CarView : UserControl
         _folder = car.Folder;
         SkinBox.ItemsSource = car.Skins;
         SkinBox.SelectedItem = skin ?? car.Skins.FirstOrDefault();
+        _skin = SkinBox.SelectedItem as string;
+        SetupPaint();
+        LoadUiFields();
+        FolderName.Text = "pegasu_" + (_skin ?? "skin");
         ApplyLanguage();
         UpdateCamera();
         Loaded += LoadOnce;
+        Loaded += (_, _) => CompositionTarget.Rendering += CountFrame;
+        Unloaded += (_, _) => CompositionTarget.Rendering -= CountFrame;
     }
 
     public void ApplyLanguage()
     {
         SkinsLabel.Text = "Skins";
         BareBox.Content = L.T("Modelo sem textura", "Bare model");
-        Hint.Text = L.T("Arraste = girar · Botão do meio = mover · W A S D Q E = voar (Shift rápido, Ctrl devagar) · Duplo clique no vazio ou R = recentrar · Scroll = zoom · Ctrl + scroll = FOV · Clique = inspecionar peça",
-            "Drag = rotate · Middle button = pan · W A S D Q E = fly (Shift fast, Ctrl slow) · Double click empty space or R = recentre · Scroll = zoom · Ctrl + scroll = FOV · Click = inspect part");
-        Hint.TextWrapping = TextWrapping.Wrap;
+        Hint.Text = L.T("Girar: arraste (direito na pintura) · Mover: botão do meio · W A S D Q E voar (Shift/Ctrl) · R recentrar · V 1ª/3ª pessoa · Pintando: Ctrl+scroll tamanho, Shift+scroll largura, Alt+scroll girar · Ctrl+Z / Ctrl+Y",
+            "Rotate: drag (right button while painting) · Pan: middle button · W A S D Q E fly (Shift/Ctrl) · R recentre · V 1st/3rd person · Painting: Ctrl+scroll size, Shift+scroll width, Alt+scroll rotate · Ctrl+Z / Ctrl+Y");
         Info.Text = $"{_car.Name} · {_car.Subtitle}";
+        PaintLanguage();
         WarningText.Text = L.T("Este modelo parece estar protegido pelo autor, por isso aparece deformado. O PEGASU não remove essa proteção.",
             "This model appears to be protected by its author, so it shows up distorted. PEGASU does not remove that protection.");
     }
@@ -64,6 +73,7 @@ public partial class CarView : UserControl
             Warning.Visibility = scrambled ? Visibility.Visible : Visibility.Collapsed;
             Busy.Text = "";
             Render();
+            OfferRecovery();
         }
         catch (Exception ex)
         {
@@ -74,7 +84,29 @@ public partial class CarView : UserControl
 
     private void SkinChanged(object sender, RoutedEventArgs e)
     {
-        if (!IsInitialized || _car == null) return;
+        if (!IsInitialized || _car == null || _filling) return;
+        var skin = SkinBox.SelectedItem as string;
+        if (skin != _skin)
+        {
+            if (HasUnsavedWork && MessageBox.Show(L.T("Descartar a pintura que não foi salva?", "Discard the unsaved painting?"),
+                    "PEGASU Studio", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
+            {
+                _filling = true;
+                SkinBox.SelectedItem = _skin;
+                _filling = false;
+                return;
+            }
+            EndPreview();
+            var current = _doc?.TextureName;
+            _skin = skin;
+            _documents.Clear();
+            _doc = null;
+            _changedSinceAutosave = false;
+            if (current != null && PaintPanel.Visibility == Visibility.Visible) _doc = DocumentFor(current);
+            LoadUiFields();
+            FolderName.Text = "pegasu_" + (_skin ?? "skin");
+            FillLists();
+        }
         Render();
         TitleChanged?.Invoke(TabTitle);
     }
@@ -85,7 +117,7 @@ public partial class CarView : UserControl
         try
         {
             Cursor = Cursors.Wait;
-            var skin = SkinBox.SelectedItem is string s ? Path.Combine(_folder, "skins", s) : null;
+            var skin = SkinFolder;
             var cache = new Dictionary<int, (Material, int)>();
             var opaque = new Model3DGroup();
             var glass = new Model3DGroup();
@@ -131,6 +163,18 @@ public partial class CarView : UserControl
         var m = _model.Materials[id];
         if (BareBox.IsChecked == true) return (plain, 0);
 
+        // A texture being painted is shown from its live bitmap.
+        if (m.Textures.TryGetValue("txDiffuse", out var painted) && _documents.TryGetValue(painted, out var doc))
+        {
+            var live = new ImageBrush(doc.Display)
+            {
+                TileMode = TileMode.Tile,
+                ViewportUnits = BrushMappingMode.Absolute,
+                Viewport = new Rect(0, 0, 1, 1)
+            };
+            return (new DiffuseMaterial(live), m.BlendMode == 1 ? 2 : 0);
+        }
+
         var diffuse = Texture(m, "txDiffuse", skin);
         if (diffuse == null) return (plain, 0);
 
@@ -168,6 +212,11 @@ public partial class CarView : UserControl
     {
         _last = _down = e.GetPosition(Stage);
         Stage.Focus();
+        if (e.ChangedButton == MouseButton.Left && PaintDown(e.GetPosition(View)))
+        {
+            if (_painting) Stage.CaptureMouse();
+            return;
+        }
         if (e.ChangedButton == MouseButton.Left && e.ClickCount == 2 && HitPart(e.GetPosition(View)) == null)
         {
             Recentre();
@@ -178,7 +227,13 @@ public partial class CarView : UserControl
 
     private void DragEnd(object sender, MouseButtonEventArgs e)
     {
-        var click = Stage.IsMouseCaptured && e.ChangedButton == MouseButton.Left
+        if (_painting)
+        {
+            PaintUp();
+            Stage.ReleaseMouseCapture();
+            return;
+        }
+        var click = _tool == Tool.Navigate && Stage.IsMouseCaptured && e.ChangedButton == MouseButton.Left
             && (e.GetPosition(Stage) - _down).Length < 4;
         Stage.ReleaseMouseCapture();
         if (click) Inspect(e.GetPosition(View));
@@ -186,7 +241,9 @@ public partial class CarView : UserControl
 
     private void Drag(object sender, MouseEventArgs e)
     {
-        if (!Stage.IsMouseCaptured) return;
+        if (_painting) { PaintMove(e.GetPosition(View)); return; }
+        if (!Stage.IsMouseCaptured) { Preview(e.GetPosition(View)); return; }
+        EndPreview();
         var p = e.GetPosition(Stage);
         var delta = p - _last;
         _last = p;
@@ -198,13 +255,14 @@ public partial class CarView : UserControl
             _target += (up * delta.Y - right * delta.X) * (_distance * 0.0012);
             _free = true;
         }
-        else if (e.LeftButton == MouseButtonState.Pressed)
+        else if (e.LeftButton == MouseButtonState.Pressed || e.RightButton == MouseButtonState.Pressed)
         {
             var position = _target + Offset();
-            var speed = _free ? 0.5 : 1;
+            var look = _free && _firstPerson;
+            var speed = look ? 0.5 : 1;
             _yaw -= delta.X * 0.008 * speed;
             _pitch = Math.Clamp(_pitch + delta.Y * 0.006 * speed, -1.4, 1.4);
-            if (_free) _target = position - Offset(); // look around from where the camera is
+            if (look) _target = position - Offset(); // first person: look around from where the camera is
         }
         UpdateCamera();
     }
@@ -314,13 +372,33 @@ public partial class CarView : UserControl
 
     private void Wheel(object sender, MouseWheelEventArgs e)
     {
+        if (PaintWheel(e)) return;
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
             Camera.FieldOfView = Math.Clamp(Camera.FieldOfView - Math.Sign(e.Delta) * 3, 5, 100);
-        else if (_free)
+        else if (_free && _firstPerson)
             _target += -Offset() / _distance * Math.Sign(e.Delta) * 0.35;
         else
             _distance = Math.Clamp(_distance * (e.Delta > 0 ? 0.88 : 1.14), 0.1, 60);
         UpdateCamera();
+    }
+
+    private void ToggleCamera(object sender, RoutedEventArgs e)
+    {
+        _firstPerson = !_firstPerson;
+        PaintLanguage();
+    }
+
+    private void CountFrame(object? sender, EventArgs e)
+    {
+        var now = ((RenderingEventArgs)e).RenderingTime;
+        if (now == _lastFrame) return;
+        _lastFrame = now;
+        _frames++;
+        var span = (now - _fpsSince).TotalSeconds;
+        if (span < 0.5) return;
+        Fps.Text = $"{_frames / span:0} FPS";
+        _frames = 0;
+        _fpsSince = now;
     }
 
     private void UpdateCamera()

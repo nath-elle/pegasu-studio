@@ -7,6 +7,6 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>PEGASU Studio</AssemblyName>
     <RootNamespace>PegasuStudio</RootNamespace>
-    <Version>0.2.3</Version>
+    <Version>0.3.0</Version>
   </PropertyGroup>
 </Project>

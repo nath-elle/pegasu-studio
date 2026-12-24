@@ -85,8 +85,24 @@ public partial class MainWindow : Window
         DrawTabs();
     }
 
+    private bool MayDiscard() => MessageBox.Show(this,
+        L.T("Há pintura não salva. Fechar mesmo assim?", "There is unsaved painting. Close anyway?"),
+        "PEGASU Studio", MessageBoxButton.YesNo) == MessageBoxResult.Yes;
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (_tabs.Exists(t => t is CarView { HasUnsavedWork: true }) && !MayDiscard()) e.Cancel = true;
+        else foreach (var tab in _tabs) (tab as CarView)?.Shutdown();
+        base.OnClosing(e);
+    }
+
     private void Close(UserControl tab)
     {
+        if (tab is CarView view)
+        {
+            if (view.HasUnsavedWork && !MayDiscard()) return;
+            view.Shutdown();
+        }
         var index = _tabs.IndexOf(tab);
         _tabs.Remove(tab);
         if (_tabs.Count == 0) NewHome();

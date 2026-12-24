@@ -1,18 +1,56 @@
 <UserControl x:Class="PegasuStudio.CarView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:p="clr-namespace:PegasuStudio">
   <DockPanel Margin="12">
     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
-      <CheckBox x:Name="BareBox" DockPanel.Dock="Right" Foreground="#EAF4FF" VerticalAlignment="Center" Click="SkinChanged"/>
-      <TextBlock x:Name="Info" Foreground="#EAF4FF" FontSize="15" VerticalAlignment="Center"/>
+      <CheckBox x:Name="BareBox" DockPanel.Dock="Right" Foreground="#EAF4FF" VerticalAlignment="Center" Margin="12,0,0,0" Click="SkinChanged"/>
+      <Button x:Name="CameraButton" DockPanel.Dock="Right" Margin="8,0,0,0" Click="ToggleCamera"/>
+      <Button x:Name="PaintButton" DockPanel.Dock="Right" Background="#2F6FAE" Click="TogglePaint"/>
+      <TextBlock x:Name="Info" Foreground="#EAF4FF" FontSize="15" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
     </DockPanel>
-    <DockPanel DockPanel.Dock="Left" Width="220" Margin="0,0,10,0">
+    <DockPanel DockPanel.Dock="Left" Width="200" Margin="0,0,10,0">
       <TextBlock x:Name="SkinsLabel" DockPanel.Dock="Top" Foreground="#9DB4CC" Margin="4,0,0,6"/>
       <ListBox x:Name="SkinBox" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="SkinChanged"/>
     </DockPanel>
-    <TextBlock x:Name="Hint" DockPanel.Dock="Bottom" Foreground="#6F859C" Margin="4,8,0,0"/>
+    <Border x:Name="PaintPanel" DockPanel.Dock="Right" Width="250" Margin="10,0,0,0" CornerRadius="14" Background="#1A212C" Visibility="Collapsed">
+      <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
+        <StackPanel>
+          <TextBlock x:Name="TextureLabel" Foreground="#9DB4CC" TextWrapping="Wrap" Margin="0,0,0,8"/>
+          <WrapPanel x:Name="Tools"/>
+          <p:ColorWheel x:Name="Wheel_" Margin="0,8" HorizontalAlignment="Center"/>
+          <TextBlock x:Name="ShadeLabel" Foreground="#9DB4CC"/>
+          <Slider x:Name="Shade" Minimum="-1" Maximum="1" Value="0" ValueChanged="ShadeChanged"/>
+          <DockPanel Margin="0,6">
+            <Border x:Name="Swatch" DockPanel.Dock="Left" Width="36" CornerRadius="8" Margin="0,0,8,0"/>
+            <TextBox x:Name="Hex" LostFocus="HexChanged" KeyDown="HexKey"/>
+          </DockPanel>
+          <TextBlock x:Name="SizeLabel" Foreground="#9DB4CC"/>
+          <Slider x:Name="SizeSlider" Minimum="0.005" Maximum="1" Value="0.12" ValueChanged="SizeChanged"/>
+
+          <TextBlock x:Name="LayersLabel" Foreground="#EAF4FF" FontWeight="SemiBold" Margin="0,14,0,4"/>
+          <ListBox x:Name="Layers" MaxHeight="170" SelectionChanged="LayerSelected"/>
+          <WrapPanel x:Name="LayerButtons"/>
+          <CheckBox x:Name="LayerVisible" Foreground="#EAF4FF" Margin="0,6" Click="VisibleChanged"/>
+          <TextBlock x:Name="OpacityLabel" Foreground="#9DB4CC"/>
+          <Slider x:Name="OpacitySlider" Minimum="0" Maximum="1" Value="1" ValueChanged="OpacityChanged"/>
+
+          <TextBlock x:Name="HistoryLabel" Foreground="#EAF4FF" FontWeight="SemiBold" Margin="0,14,0,4"/>
+          <WrapPanel x:Name="HistoryButtons"/>
+          <ListBox x:Name="History" MaxHeight="130" SelectionChanged="HistorySelected"/>
+
+          <TextBlock x:Name="DataLabel" Foreground="#EAF4FF" FontWeight="SemiBold" Margin="0,14,0,4"/>
+          <StackPanel x:Name="UiFields"/>
+          <TextBlock x:Name="FolderLabel" Foreground="#9DB4CC" Margin="0,8,0,2"/>
+          <TextBox x:Name="FolderName"/>
+          <Button x:Name="SaveButton" Margin="0,8,0,0" Background="#2F6FAE" Click="SaveSkin"/>
+          <WrapPanel x:Name="ProjectButtons" Margin="0,8,0,0"/>
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+    <TextBlock x:Name="Hint" DockPanel.Dock="Bottom" Foreground="#6F859C" Margin="4,8,0,0" TextWrapping="Wrap"/>
     <Border x:Name="Stage" Focusable="True" KeyDown="Move" CornerRadius="14" Background="#1A212C" ClipToBounds="True"
-            MouseDown="DragStart" MouseUp="DragEnd" MouseMove="Drag" MouseWheel="Wheel">
+            MouseDown="DragStart" MouseUp="DragEnd" MouseMove="Drag" MouseWheel="Wheel" MouseLeave="StageLeft">
       <Grid>
         <Viewport3D x:Name="View">
           <Viewport3D.Camera>
@@ -33,10 +71,15 @@
                 Background="#E6402A14" Visibility="Collapsed">
           <TextBlock x:Name="WarningText" Foreground="#FFE2B0" TextWrapping="Wrap"/>
         </Border>
-        <Border x:Name="PartPanel" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="14" Width="330"
-                Padding="14,10" CornerRadius="10" Background="#E6243043" Visibility="Collapsed" IsHitTestVisible="False">
-          <TextBlock x:Name="PartText" Foreground="#EAF4FF" TextWrapping="Wrap"/>
+        <Border x:Name="PartPanel" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="14,14,14,28" Width="330"
+                Padding="14,10" CornerRadius="10" Background="#E6243043" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock x:Name="PartText" Foreground="#EAF4FF" TextWrapping="Wrap"/>
+            <Button x:Name="EditTextureButton" Margin="0,8,0,0" Click="EditSelectedTexture"/>
+          </StackPanel>
         </Border>
+        <TextBlock x:Name="Fps" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="10,6"
+                   Foreground="#55708A" FontSize="10" IsHitTestVisible="False"/>
         <TextBlock x:Name="Busy" Foreground="#9DB4CC" FontSize="16" TextWrapping="Wrap" Margin="30"
                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Grid>
