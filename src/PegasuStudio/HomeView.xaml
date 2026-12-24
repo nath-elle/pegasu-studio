@@ -26,6 +26,7 @@
         <TextBlock x:Name="SearchHint" Foreground="#6F859C" IsHitTestVisible="False" Margin="14,0" VerticalAlignment="Center"/>
       </Grid>
       <TextBlock x:Name="Status" DockPanel.Dock="Bottom" Foreground="#6F859C" Margin="4,8,0,0"/>
+      <Grid>
       <ListBox x:Name="Cars" SelectionChanged="CarSelected" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
         <ListBox.ItemTemplate>
           <DataTemplate>
@@ -36,6 +37,9 @@
           </DataTemplate>
         </ListBox.ItemTemplate>
       </ListBox>
+      <TextBlock x:Name="Notice" Foreground="#BFE3FF" FontSize="16" TextWrapping="Wrap" TextAlignment="Center"
+                 Margin="30" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+      </Grid>
     </DockPanel>
   </DockPanel>
 </UserControl>

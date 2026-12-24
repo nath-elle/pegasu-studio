@@ -29,6 +29,10 @@
           </ModelVisual3D>
           <ModelVisual3D x:Name="CarVisual"/>
         </Viewport3D>
+        <Border x:Name="Warning" VerticalAlignment="Top" Margin="14" Padding="14,10" CornerRadius="10"
+                Background="#E6402A14" Visibility="Collapsed">
+          <TextBlock x:Name="WarningText" Foreground="#FFE2B0" TextWrapping="Wrap"/>
+        </Border>
         <TextBlock x:Name="Busy" Foreground="#9DB4CC" FontSize="16" TextWrapping="Wrap" Margin="30"
                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Grid>

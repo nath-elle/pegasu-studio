@@ -71,6 +71,25 @@ public sealed class Kn5Model
         return model;
     }
 
+    /// <summary>True when the geometry is noise, typical of an encrypted model.</summary>
+    public bool LooksProtected()
+    {
+        long total = 0, coherent = 0;
+        foreach (var m in Meshes)
+            for (var i = 0; i + 2 < m.Indices.Length; i += 3)
+            {
+                int a = m.Indices[i], b = m.Indices[i + 1], c = m.Indices[i + 2];
+                if (a >= m.Positions.Length || b >= m.Positions.Length || c >= m.Positions.Length) continue;
+                var face = Vector3.Cross(m.Positions[b] - m.Positions[a], m.Positions[c] - m.Positions[a]);
+                var normal = m.Normals[a] + m.Normals[b] + m.Normals[c];
+                var length = face.Length() * normal.Length();
+                if (!(length > 1e-12f)) continue;
+                total++;
+                if (Math.Abs(Vector3.Dot(face, normal)) / length > 0.7f) coherent++;
+            }
+        return total > 500 && coherent < total * 0.6;
+    }
+
     private static int Count(BinaryReader r)
     {
         var v = r.ReadInt32();

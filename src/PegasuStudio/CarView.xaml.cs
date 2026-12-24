@@ -41,6 +41,8 @@ public partial class CarView : UserControl
         Hint.Text = L.T("Arraste para girar · Scroll = zoom · Ctrl + scroll = FOV",
             "Drag to rotate · Scroll = zoom · Ctrl + scroll = FOV");
         Info.Text = $"{_car.Name} · {_car.Subtitle}";
+        WarningText.Text = L.T("Este modelo parece estar protegido pelo autor, por isso aparece deformado. O PEGASU não remove essa proteção.",
+            "This model appears to be protected by its author, so it shows up distorted. PEGASU does not remove that protection.");
     }
 
     private async void LoadOnce(object sender, RoutedEventArgs e)
@@ -51,6 +53,8 @@ public partial class CarView : UserControl
         {
             var kn5 = Car.MainModel(_folder) ?? throw new FileNotFoundException(".kn5");
             _model = await Task.Run(() => Kn5Model.Load(kn5));
+            var scrambled = await Task.Run(_model.LooksProtected);
+            Warning.Visibility = scrambled ? Visibility.Visible : Visibility.Collapsed;
             Busy.Text = "";
             Render();
         }

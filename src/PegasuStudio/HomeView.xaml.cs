@@ -38,16 +38,27 @@ public partial class HomeView : UserControl
     public async Task Reload()
     {
         var folder = Settings.Current.CarsFolder;
-        Status.Text = L.T("Lendo carros…", "Reading cars…");
+        _cars = new();
+        Refresh();
+        Notice.Text = L.T("Procurando carros…", "Searching for cars…");
+        var progress = new Progress<(int Done, int Total)>(p =>
+        {
+            if (Notice.Text.Length > 0)
+                Notice.Text = L.T($"Procurando carros… {p.Done} de {p.Total}", $"Searching for cars… {p.Done} of {p.Total}");
+        });
+        string? error = null;
         try
         {
-            _cars = folder != null && Directory.Exists(folder)
-                ? await Task.Run(() => CarInfo.Scan(folder))
-                : new List<CarInfo>();
+            if (folder != null && Directory.Exists(folder))
+                _cars = await Task.Run(() => CarInfo.Scan(folder, progress));
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _cars = new(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { error = e.Message; }
+        Notice.Text = "";
         FillFilters();
         Refresh();
+        if (_cars.Count == 0)
+            Notice.Text = L.T("Não consegui encontrar carros. Use o botão “Mudar pasta”.",
+                "No cars found. Use the “Change folder” button.") + (error == null ? "" : "\n" + error);
     }
 
     private void FillFilters()

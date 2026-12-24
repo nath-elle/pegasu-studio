@@ -49,19 +49,21 @@ public sealed class CarInfo
     public string Id => Path.GetFileName(Folder);
     public string Name { get; init; } = "";
     public string Brand { get; init; } = "";
-    public string Weight { get; init; } = "";
     public List<string> Skins { get; init; } = new();
     public bool PackedData { get; init; }
     public bool Favorite => Settings.Current.Favorites.Contains(Id);
     public string Title => (Favorite ? "★ " : "") + Name;
-    public string Subtitle => $"{(Weight.Length > 0 ? Weight : L.T("peso ?", "weight ?"))} · {Skins.Count} skins" +
+    public string Subtitle => $"{Skins.Count} skins" +
         (PackedData ? L.T(" · 🔒 dados empacotados", " · 🔒 packed data") : "");
 
-    public static List<CarInfo> Scan(string carsFolder)
+    public static List<CarInfo> Scan(string carsFolder, IProgress<(int Done, int Total)>? progress = null)
     {
         var cars = new List<CarInfo>();
-        foreach (var folder in Directory.GetDirectories(carsFolder))
+        var folders = Directory.GetDirectories(carsFolder);
+        var done = 0;
+        foreach (var folder in folders)
         {
+            if (++done % 10 == 0) progress?.Report((done, folders.Length));
             try
             {
                 if (Car.MainModel(folder) == null) continue;
@@ -71,7 +73,6 @@ public sealed class CarInfo
                     Folder = folder,
                     Name = Car.Field(ui, "name") ?? Path.GetFileName(folder),
                     Brand = Car.Field(ui, "brand") ?? "?",
-                    Weight = Car.Field(ui, "weight") ?? "",
                     Skins = Car.Skins(folder),
                     PackedData = File.Exists(Path.Combine(folder, "data.acd"))
                 });
