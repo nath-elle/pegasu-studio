@@ -17,7 +17,11 @@ public partial class CarView : UserControl
     private readonly CarInfo _car;
     private readonly string _folder;
     private double _yaw = 0.7, _pitch = 0.25, _distance = 7;
-    private Point _last;
+    private Point _last, _down;
+    private Point3D _target = new(0, 0.55, 0);
+    private readonly Dictionary<GeometryModel3D, Kn5Mesh> _parts = new();
+    private GeometryModel3D? _selected;
+    private Material? _selectedMaterial;
 
     public event Action<string>? TitleChanged;
     public string TabTitle => SkinBox.SelectedItem is string s ? $"{_car.Name} · {s}" : _car.Name;
@@ -38,8 +42,9 @@ public partial class CarView : UserControl
     {
         SkinsLabel.Text = "Skins";
         BareBox.Content = L.T("Modelo sem textura", "Bare model");
-        Hint.Text = L.T("Arraste para girar · Scroll = zoom · Ctrl + scroll = FOV",
-            "Drag to rotate · Scroll = zoom · Ctrl + scroll = FOV");
+        Hint.Text = L.T("Arraste = girar · Botão do meio = mover · W A S D Q E = andar · R = recentrar · Scroll = zoom · Ctrl + scroll = FOV · Clique = inspecionar peça",
+            "Drag = rotate · Middle button = pan · W A S D Q E = move · R = reset · Scroll = zoom · Ctrl + scroll = FOV · Click = inspect part");
+        Hint.TextWrapping = TextWrapping.Wrap;
         Info.Text = $"{_car.Name} · {_car.Subtitle}";
         WarningText.Text = L.T("Este modelo parece estar protegido pelo autor, por isso aparece deformado. O PEGASU não remove essa proteção.",
             "This model appears to be protected by its author, so it shows up distorted. PEGASU does not remove that protection.");
@@ -79,9 +84,13 @@ public partial class CarView : UserControl
         {
             Cursor = Cursors.Wait;
             var skin = SkinBox.SelectedItem is string s ? Path.Combine(_folder, "skins", s) : null;
-            var cache = new Dictionary<int, (Material, bool)>();
+            var cache = new Dictionary<int, (Material, int)>();
             var opaque = new Model3DGroup();
             var glass = new Model3DGroup();
+            var cutout = new Model3DGroup();
+            _parts.Clear();
+            _selected = null;
+            PartPanel.Visibility = Visibility.Collapsed;
 
             foreach (var mesh in _model.Meshes)
             {
@@ -95,11 +104,14 @@ public partial class CarView : UserControl
                     TextureCoordinates = new PointCollection(mesh.Uvs.Select(u => new Point(u.X, u.Y))),
                     TriangleIndices = new Int32Collection(mesh.Indices.Select(i => (int)i))
                 };
-                (material.Item2 ? glass : opaque).Children.Add(
-                    new GeometryModel3D(geometry, material.Item1) { BackMaterial = material.Item1 });
+                var part = new GeometryModel3D(geometry, material.Item1) { BackMaterial = material.Item1 };
+                _parts[part] = mesh;
+                (material.Item2 == 2 ? glass : material.Item2 == 1 ? cutout : opaque).Children.Add(part);
             }
 
-            opaque.Children.Add(glass); // transparent parts must be drawn last
+            // WPF writes depth even for holes, so see-through parts go after solid ones.
+            opaque.Children.Add(cutout);
+            opaque.Children.Add(glass);
             CarVisual.Content = opaque;
         }
         catch (Exception ex)
@@ -109,26 +121,30 @@ public partial class CarView : UserControl
         finally { Cursor = null; }
     }
 
-    private (Material, bool) BuildMaterial(int id, string? skin)
+    // Second value: 0 solid, 1 cutout (grilles, nets), 2 glass.
+    private (Material, int) BuildMaterial(int id, string? skin)
     {
         var plain = new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(160, 165, 172)));
-        if (id < 0 || id >= _model!.Materials.Count) return (plain, false);
+        if (id < 0 || id >= _model!.Materials.Count) return (plain, 0);
         var m = _model.Materials[id];
-        var transparent = m.BlendMode == 1;
-        if (BareBox.IsChecked == true) return (plain, false);
+        if (BareBox.IsChecked == true) return (plain, 0);
 
         var diffuse = Texture(m, "txDiffuse", skin);
-        if (diffuse == null) return (plain, false);
-        if (!transparent && m.Props.GetValueOrDefault("useDetail") > 0.5f && Texture(m, "txDetail", skin) is { } detail)
-            diffuse = diffuse.WithDetail(detail, m.Props.GetValueOrDefault("detailUVMultiplier", 1));
+        if (diffuse == null) return (plain, 0);
 
-        var brush = new ImageBrush(diffuse.ToBitmap(transparent || m.AlphaTested))
+        var normalAlpha = m.Shader.StartsWith("ksPerPixelMultiMap_AT") || m.Shader == "ksPerPixelAT_NM";
+        var kind = normalAlpha || m.AlphaTested || m.BlendMode == 2 ? 1 : m.BlendMode == 1 ? 2 : 0;
+        if (kind != 2 && m.Props.GetValueOrDefault("useDetail") > 0.5f && Texture(m, "txDetail", skin) is { } detail)
+            diffuse = diffuse.WithDetail(detail, m.Props.GetValueOrDefault("detailUVMultiplier", 1));
+        if (kind == 1) diffuse = diffuse.Cutout(normalAlpha ? Texture(m, "txNormal", skin) : null);
+
+        var brush = new ImageBrush(diffuse.ToBitmap(kind != 0))
         {
             TileMode = TileMode.Tile,
             ViewportUnits = BrushMappingMode.Absolute,
             Viewport = new Rect(0, 0, 1, 1)
         };
-        return (new DiffuseMaterial(brush), transparent);
+        return (new DiffuseMaterial(brush), kind);
     }
 
     // A file in the skin folder with the same name replaces the texture inside the KN5.
@@ -142,20 +158,100 @@ public partial class CarView : UserControl
 
     private void DragStart(object sender, MouseButtonEventArgs e)
     {
-        _last = e.GetPosition(Stage);
+        _last = _down = e.GetPosition(Stage);
+        Stage.Focus();
         Stage.CaptureMouse();
     }
 
-    private void DragEnd(object sender, MouseButtonEventArgs e) => Stage.ReleaseMouseCapture();
+    private void DragEnd(object sender, MouseButtonEventArgs e)
+    {
+        var click = Stage.IsMouseCaptured && e.ChangedButton == MouseButton.Left
+            && (e.GetPosition(Stage) - _down).Length < 4;
+        Stage.ReleaseMouseCapture();
+        if (click) Inspect(e.GetPosition(View));
+    }
 
     private void Drag(object sender, MouseEventArgs e)
     {
         if (!Stage.IsMouseCaptured) return;
         var p = e.GetPosition(Stage);
-        _yaw -= (p.X - _last.X) * 0.008;
-        _pitch = Math.Clamp(_pitch + (p.Y - _last.Y) * 0.006, -1.4, 1.4);
+        var delta = p - _last;
         _last = p;
+        if (e.MiddleButton == MouseButtonState.Pressed)
+        {
+            var right = new Vector3D(Math.Cos(_yaw), 0, -Math.Sin(_yaw));
+            var up = Vector3D.CrossProduct(right, Camera.LookDirection);
+            up.Normalize();
+            _target += (up * delta.Y - right * delta.X) * (_distance * 0.0012);
+        }
+        else if (e.LeftButton == MouseButtonState.Pressed)
+        {
+            _yaw -= delta.X * 0.008;
+            _pitch = Math.Clamp(_pitch + delta.Y * 0.006, -1.4, 1.4);
+        }
         UpdateCamera();
+    }
+
+    private void Move(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.Modifiers != ModifierKeys.None) return;
+        var forward = new Vector3D(-Math.Sin(_yaw), 0, -Math.Cos(_yaw)) * 0.15;
+        var right = new Vector3D(Math.Cos(_yaw), 0, -Math.Sin(_yaw)) * 0.15;
+        switch (e.Key)
+        {
+            case Key.W: _target += forward; break;
+            case Key.S: _target -= forward; break;
+            case Key.D: _target += right; break;
+            case Key.A: _target -= right; break;
+            case Key.E: _target += new Vector3D(0, 0.1, 0); break;
+            case Key.Q: _target -= new Vector3D(0, 0.1, 0); break;
+            case Key.R: _target = new Point3D(0, 0.55, 0); _distance = 7; Camera.FieldOfView = 35; break;
+            default: return;
+        }
+        e.Handled = true;
+        UpdateCamera();
+    }
+
+    private void Inspect(Point at)
+    {
+        GeometryModel3D? hit = null;
+        VisualTreeHelper.HitTest(View, null, result =>
+        {
+            if (result is not RayMeshGeometry3DHitTestResult { ModelHit: GeometryModel3D part } || !_parts.ContainsKey(part))
+                return HitTestResultBehavior.Continue;
+            hit = part;
+            return HitTestResultBehavior.Stop;
+        }, new PointHitTestParameters(at));
+
+        if (_selected != null) _selected.Material = _selected.BackMaterial = _selectedMaterial;
+        _selected = hit;
+        PartPanel.Visibility = hit == null ? Visibility.Collapsed : Visibility.Visible;
+        if (hit == null || _model == null) return;
+
+        _selectedMaterial = hit.Material;
+        var glow = new MaterialGroup();
+        glow.Children.Add(hit.Material);
+        glow.Children.Add(new EmissiveMaterial(new SolidColorBrush(Color.FromRgb(30, 80, 140))));
+        hit.Material = hit.BackMaterial = glow;
+
+        var mesh = _parts[hit];
+        var text = $"{L.T("Peça", "Part")}: {mesh.Name}";
+        if (mesh.MaterialId >= 0 && mesh.MaterialId < _model.Materials.Count)
+        {
+            var m = _model.Materials[mesh.MaterialId];
+            text += $"\nMaterial: {m.Name}\nShader: {m.Shader}\nBlend {m.BlendMode} · AlphaTest {m.AlphaTested}";
+            var skin = SkinBox.SelectedItem is string s ? Path.Combine(_folder, "skins", s) : null;
+            foreach (var (slot, name) in m.Textures)
+            {
+                var file = skin == null ? null : Path.Combine(skin, Path.GetFileName(name));
+                var data = file != null && File.Exists(file) ? File.ReadAllBytes(file) : null;
+                var source = data != null ? "skin" : "KN5";
+                data ??= _model.Textures.GetValueOrDefault(name);
+                text += $"\n{slot}: {name} — " + (data == null ? L.T("FALTANDO", "MISSING")
+                    : $"{source}, {Pixels.Describe(data)}" + (Pixels.Decode(data) == null ? L.T(" (NÃO SUPORTADO)", " (NOT SUPPORTED)") : ""));
+            }
+        }
+        PartText.Text = text;
     }
 
     private void Wheel(object sender, MouseWheelEventArgs e)
@@ -169,9 +265,8 @@ public partial class CarView : UserControl
 
     private void UpdateCamera()
     {
-        var target = new Point3D(0, 0.55, 0);
         var offset = new Vector3D(Math.Sin(_yaw) * Math.Cos(_pitch), Math.Sin(_pitch), Math.Cos(_yaw) * Math.Cos(_pitch)) * _distance;
-        Camera.Position = target + offset;
+        Camera.Position = _target + offset;
         Camera.LookDirection = -offset;
         Camera.UpDirection = new Vector3D(0, 1, 0);
     }

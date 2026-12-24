@@ -28,13 +28,25 @@ public sealed record Pixels(int Width, int Height, byte[] Data)
         int h = U(12), w = U(16), flags = U(80), fourCc = U(84), bits = U(88);
         if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return null;
         var o = new byte[w * h * 4];
-
-        if ((flags & 4) != 0)
+        var start = 128;
+        var dx10 = (flags & 4) != 0 && fourCc == 0x30315844 && f.Length > 148;
+        var type = (flags & 4) != 0 ? System.Text.Encoding.ASCII.GetString(f, 84, 4) : "";
+        uint r = (uint)U(92), g = (uint)U(96), b = (uint)U(100), a = (uint)U(104);
+        if (dx10)
         {
-            var type = System.Text.Encoding.ASCII.GetString(f, 84, 4);
+            start = 148;
+            var dxgi = U(128);
+            type = dxgi is 71 or 72 ? "DXT1" : dxgi is 74 or 75 ? "DXT3" : dxgi is 77 or 78 ? "DXT5" : "";
+            if (dxgi is 28 or 29) { bits = 32; r = 0xff; g = 0xff00; b = 0xff0000; a = 0xff000000; }
+            else if (dxgi is 87 or 88 or 91 or 93) { bits = 32; r = 0xff0000; g = 0xff00; b = 0xff; a = dxgi is 88 or 93 ? 0 : 0xff000000; }
+            else if (type == "") return null;
+        }
+
+        if (type != "")
+        {
             if (type is not ("DXT1" or "DXT3" or "DXT5")) return null; // BC7 etc: not yet
             var size = type == "DXT1" ? 8 : 16;
-            var pos = 128;
+            var pos = start;
             var colors = new byte[16];
             var alpha = new byte[16];
             for (var by = 0; by < h; by += 4)
@@ -101,8 +113,7 @@ public sealed record Pixels(int Width, int Height, byte[] Data)
 
         // Uncompressed, described by channel masks.
         int bytes = bits / 8;
-        if (bytes is < 1 or > 4 || 128L + (long)w * h * bytes > f.Length) return null;
-        uint r = (uint)U(92), g = (uint)U(96), b = (uint)U(100), a = (uint)U(104);
+        if (bytes is < 1 or > 4 || start + (long)w * h * bytes > f.Length) return null;
         static byte Channel(uint v, uint mask, byte fallback)
         {
             if (mask == 0) return fallback;
@@ -112,7 +123,7 @@ public sealed record Pixels(int Width, int Height, byte[] Data)
         for (var i = 0; i < w * h; i++)
         {
             uint v = 0;
-            for (var k = 0; k < bytes; k++) v |= (uint)f[128 + i * bytes + k] << (8 * k);
+            for (var k = 0; k < bytes; k++) v |= (uint)f[start + i * bytes + k] << (8 * k);
             var red = Channel(v, r, 0);
             o[i * 4] = Channel(v, b, red);
             o[i * 4 + 1] = Channel(v, g, red);
@@ -139,6 +150,32 @@ public sealed record Pixels(int Width, int Height, byte[] Data)
             o[d + 3] = 255;
         }
         return new Pixels(Width, Height, o);
+    }
+
+    /// <summary>Cutout: alpha becomes fully on or off, optionally taken from another image.</summary>
+    public Pixels Cutout(Pixels? source)
+    {
+        var o = (byte[])Data.Clone();
+        var s = source ?? this;
+        for (var y = 0; y < Height; y++)
+        for (var x = 0; x < Width; x++)
+        {
+            var from = ((int)((long)y * s.Height / Height) * s.Width + (int)((long)x * s.Width / Width)) * 4;
+            o[(y * Width + x) * 4 + 3] = (byte)(s.Data[from + 3] >= 128 ? 255 : 0);
+        }
+        return new Pixels(Width, Height, o);
+    }
+
+    /// <summary>Format name for the part inspector.</summary>
+    public static string Describe(byte[] f)
+    {
+        if (f.Length > 148 && f[0] == 'D' && f[1] == 'D' && f[2] == 'S')
+        {
+            var four = System.Text.Encoding.ASCII.GetString(f, 84, 4).Trim('\0');
+            var size = $"{BitConverter.ToInt32(f, 16)}x{BitConverter.ToInt32(f, 12)}";
+            return four == "DX10" ? $"DDS DXGI {BitConverter.ToInt32(f, 128)} {size}" : $"DDS {(four.Length > 0 ? four : "RGB")} {size}";
+        }
+        return "PNG/JPG";
     }
 
     public BitmapSource ToBitmap(bool keepAlpha)

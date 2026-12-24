@@ -23,6 +23,7 @@ public sealed class Kn5Mesh
     public Vector2[] Uvs = Array.Empty<Vector2>();
     public ushort[] Indices = Array.Empty<ushort>();
     public int MaterialId;
+    public string Name = "";
 }
 
 public sealed class Kn5Model
@@ -126,7 +127,7 @@ public sealed class Kn5Model
                 for (int i = 0, b = Count(r); i < b; i++) { Str(r); r.ReadBytes(64); }
 
             var count = Count(r);
-            var mesh = new Kn5Mesh { Positions = new Vector3[count], Normals = new Vector3[count], Uvs = new Vector2[count] };
+            var mesh = new Kn5Mesh { Name = name, Positions = new Vector3[count], Normals = new Vector3[count], Uvs = new Vector2[count] };
             for (var i = 0; i < count; i++)
             {
                 mesh.Positions[i] = Vector3.Transform(V3(r), world);
