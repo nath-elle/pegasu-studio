@@ -1,0 +1,150 @@
+using System;
+using System.IO;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace PegasuStudio;
+
+/// <summary>Raw BGRA image.</summary>
+public sealed record Pixels(int Width, int Height, byte[] Data)
+{
+    public static Pixels? Decode(byte[] file)
+    {
+        if (file.Length > 128 && file[0] == 'D' && file[1] == 'D' && file[2] == 'S') return Dds(file);
+        try
+        {
+            var frame = BitmapFrame.Create(new MemoryStream(file), BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad);
+            var bgra = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
+            var data = new byte[bgra.PixelWidth * bgra.PixelHeight * 4];
+            bgra.CopyPixels(data, bgra.PixelWidth * 4, 0);
+            return new Pixels(bgra.PixelWidth, bgra.PixelHeight, data);
+        }
+        catch (Exception e) when (e is NotSupportedException or FileFormatException) { return null; }
+    }
+
+    private static Pixels? Dds(byte[] f)
+    {
+        int U(int o) => BitConverter.ToInt32(f, o);
+        int h = U(12), w = U(16), flags = U(80), fourCc = U(84), bits = U(88);
+        if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return null;
+        var o = new byte[w * h * 4];
+
+        if ((flags & 4) != 0)
+        {
+            var type = System.Text.Encoding.ASCII.GetString(f, 84, 4);
+            if (type is not ("DXT1" or "DXT3" or "DXT5")) return null; // BC7 etc: not yet
+            var size = type == "DXT1" ? 8 : 16;
+            var pos = 128;
+            var colors = new byte[16];
+            var alpha = new byte[16];
+            for (var by = 0; by < h; by += 4)
+            for (var bx = 0; bx < w; bx += 4, pos += size)
+            {
+                if (pos + size > f.Length) return null;
+                Array.Fill(alpha, (byte)255);
+                var c = pos;
+                if (type == "DXT3")
+                {
+                    for (var i = 0; i < 16; i++) alpha[i] = (byte)(((f[pos + i / 2] >> (i % 2 * 4)) & 15) * 17);
+                    c += 8;
+                }
+                else if (type == "DXT5")
+                {
+                    int a0 = f[pos], a1 = f[pos + 1];
+                    ulong code = 0;
+                    for (var i = 0; i < 6; i++) code |= (ulong)f[pos + 2 + i] << (8 * i);
+                    for (var i = 0; i < 16; i++)
+                    {
+                        var k = (int)((code >> (3 * i)) & 7);
+                        alpha[i] = (byte)(k == 0 ? a0 : k == 1 ? a1
+                            : a0 > a1 ? ((8 - k) * a0 + (k - 1) * a1) / 7
+                            : k == 6 ? 0 : k == 7 ? 255 : ((6 - k) * a0 + (k - 1) * a1) / 5);
+                    }
+                    c += 8;
+                }
+
+                int c0 = BitConverter.ToUInt16(f, c), c1 = BitConverter.ToUInt16(f, c + 2);
+                void Set(int i, int v)
+                {
+                    colors[i * 4] = (byte)((v & 31) * 255 / 31);
+                    colors[i * 4 + 1] = (byte)(((v >> 5) & 63) * 255 / 63);
+                    colors[i * 4 + 2] = (byte)(((v >> 11) & 31) * 255 / 31);
+                    colors[i * 4 + 3] = 255;
+                }
+                Set(0, c0);
+                Set(1, c1);
+                var four = c0 > c1 || type != "DXT1";
+                for (var k = 0; k < 3; k++)
+                {
+                    int x = colors[k], y = colors[4 + k];
+                    colors[8 + k] = (byte)(four ? (2 * x + y) / 3 : (x + y) / 2);
+                    colors[12 + k] = (byte)(four ? (x + 2 * y) / 3 : 0);
+                }
+                colors[11] = 255;
+                colors[15] = (byte)(four ? 255 : 0);
+
+                var idx = BitConverter.ToUInt32(f, c + 4);
+                for (var i = 0; i < 16; i++)
+                {
+                    int x = bx + i % 4, y = by + i / 4;
+                    if (x >= w || y >= h) continue;
+                    var s = (int)((idx >> (2 * i)) & 3) * 4;
+                    var d = (y * w + x) * 4;
+                    o[d] = colors[s];
+                    o[d + 1] = colors[s + 1];
+                    o[d + 2] = colors[s + 2];
+                    o[d + 3] = type == "DXT1" ? colors[s + 3] : alpha[i];
+                }
+            }
+            return new Pixels(w, h, o);
+        }
+
+        // Uncompressed, described by channel masks.
+        int bytes = bits / 8;
+        if (bytes is < 1 or > 4 || 128L + (long)w * h * bytes > f.Length) return null;
+        uint r = (uint)U(92), g = (uint)U(96), b = (uint)U(100), a = (uint)U(104);
+        static byte Channel(uint v, uint mask, byte fallback)
+        {
+            if (mask == 0) return fallback;
+            var shift = System.Numerics.BitOperations.TrailingZeroCount(mask);
+            return (byte)(((v & mask) >> shift) * 255UL / (mask >> shift));
+        }
+        for (var i = 0; i < w * h; i++)
+        {
+            uint v = 0;
+            for (var k = 0; k < bytes; k++) v |= (uint)f[128 + i * bytes + k] << (8 * k);
+            var red = Channel(v, r, 0);
+            o[i * 4] = Channel(v, b, red);
+            o[i * 4 + 1] = Channel(v, g, red);
+            o[i * 4 + 2] = red;
+            o[i * 4 + 3] = Channel(v, a, 255);
+        }
+        return new Pixels(w, h, o);
+    }
+
+    /// <summary>AC car paint: diffuse * lerp(detail, white, diffuse alpha).</summary>
+    public Pixels WithDetail(Pixels detail, float tiling)
+    {
+        var o = new byte[Data.Length];
+        for (var y = 0; y < Height; y++)
+        for (var x = 0; x < Width; x++)
+        {
+            var d = (y * Width + x) * 4;
+            var dx = (int)((double)x / Width * tiling * detail.Width) % detail.Width;
+            var dy = (int)((double)y / Height * tiling * detail.Height) % detail.Height;
+            var s = (dy * detail.Width + dx) * 4;
+            int a = Data[d + 3];
+            for (var k = 0; k < 3; k++)
+                o[d + k] = (byte)(Data[d + k] * (detail.Data[s + k] * (255 - a) + 255 * a) / 65025);
+            o[d + 3] = 255;
+        }
+        return new Pixels(Width, Height, o);
+    }
+
+    public BitmapSource ToBitmap(bool keepAlpha)
+    {
+        var bmp = BitmapSource.Create(Width, Height, 96, 96, keepAlpha ? PixelFormats.Bgra32 : PixelFormats.Bgr32, null, Data, Width * 4);
+        bmp.Freeze();
+        return bmp;
+    }
+}

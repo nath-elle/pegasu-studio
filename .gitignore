@@ -1,0 +1,5 @@
+bin/
+obj/
+*.kn5
+*.dds
+*.acd
