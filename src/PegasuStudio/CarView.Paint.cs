@@ -33,6 +33,7 @@ public partial class CarView
     private void SetupPaint()
     {
         Wheel_.Picked += UpdateColor;
+        Stage.LostMouseCapture += (_, _) => PaintUp();
         PreviewKeyDown += Shortcut;
         _autosave.Tick += (_, _) => Autosave();
         _autosave.Start();
@@ -201,6 +202,7 @@ public partial class CarView
     private void Change(Action<PaintDocument> action)
     {
         if (_doc == null) return;
+        PaintUp();
         EndPreview();
         action(_doc);
         _changedSinceAutosave = true;

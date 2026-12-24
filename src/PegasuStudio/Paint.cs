@@ -55,7 +55,9 @@ public sealed class PaintDocument
     public int Position { get; private set; }
     public IEnumerable<string> HistoryLabels { get { foreach (var h in _history) yield return h.Label; } }
 
-    private byte[]? _before, _mask;
+    // Reused between strokes: the shape preview starts one on every mouse move.
+    private byte[] _before = Array.Empty<byte>(), _mask = Array.Empty<byte>();
+    private bool _inStroke;
     private Int32Rect _stroke;
 
     public int Width => Base.Width;
@@ -82,7 +84,7 @@ public sealed class PaintDocument
         var at = i * 4;
         float b = Base.Data[at], g = Base.Data[at + 1], r = Base.Data[at + 2], a = Base.Data[at + 3];
         // Where the game tints the texture with the paint colour, the base only holds shading.
-        var shade = a < 128 ? (0.114f * b + 0.587f * g + 0.299f * r) / 255f : 1f;
+        var shade = _detail != null && a < 128 ? (0.114f * b + 0.587f * g + 0.299f * r) / 255f : 1f;
         foreach (var layer in Layers)
         {
             if (!layer.Visible) continue;
@@ -153,15 +155,17 @@ public sealed class PaintDocument
 
     public void BeginStroke()
     {
-        _before = (byte[])Layers[Active].Data.Clone();
-        _mask = new byte[Width * Height];
+        if (_before.Length == 0) (_before, _mask) = (new byte[Width * Height * 4], new byte[Width * Height]);
+        Buffer.BlockCopy(Layers[Active].Data, 0, _before, 0, _before.Length);
+        Array.Clear(_mask);
+        _inStroke = true;
         _stroke = default;
     }
 
     /// <summary>Projects the stamp onto every triangle that uses this texture.</summary>
     public void Paint(IEnumerable<Kn5Mesh> meshes, in Stamp s, Color color)
     {
-        if (_mask == null || _before == null) return;
+        if (!_inStroke) return;
         var reach = MathF.Sqrt(s.HalfWidth * s.HalfWidth + s.HalfHeight * s.HalfHeight);
         var depth = MathF.Max(s.HalfWidth, s.HalfHeight) * 0.6f + 0.02f;
         int x0 = Width, y0 = Height, x1 = -1, y1 = -1;
@@ -240,15 +244,17 @@ public sealed class PaintDocument
     /// <summary>Removes the current stroke (used by the shape preview).</summary>
     public void CancelStroke()
     {
-        if (_before == null) return;
-        Layers[Active].Data = _before;
+        if (!_inStroke) return;
+        _inStroke = false;
+        if (_stroke.Width <= 0) return;
+        Paste(Layers[Active].Data, _stroke, Copy(_before, _stroke));
         Refresh(_stroke);
-        _before = _mask = null;
     }
 
     public void EndStroke(string label)
     {
-        if (_before == null) return;
+        if (!_inStroke) return;
+        _inStroke = false;
         var area = _stroke;
         var layer = Layers[Active];
         if (area.Width > 0)
@@ -258,7 +264,6 @@ public sealed class PaintDocument
             Add(label, () => { Paste(layer.Data, area, old); Refresh(area); },
                 () => { Paste(layer.Data, area, now); Refresh(area); });
         }
-        _before = _mask = null;
     }
 
     private byte[] Copy(byte[] source, Int32Rect r)
