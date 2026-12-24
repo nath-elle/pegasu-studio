@@ -166,14 +166,22 @@ public sealed record Pixels(int Width, int Height, byte[] Data)
         return new Pixels(Width, Height, o);
     }
 
+    public Pixels Shade(float factor)
+    {
+        var o = (byte[])Data.Clone();
+        for (var i = 0; i < o.Length; i += 4)
+            for (var k = 0; k < 3; k++) o[i + k] = (byte)(o[i + k] * factor);
+        return new Pixels(Width, Height, o);
+    }
+
     /// <summary>Format name for the part inspector.</summary>
     public static string Describe(byte[] f)
     {
-        if (f.Length > 148 && f[0] == 'D' && f[1] == 'D' && f[2] == 'S')
+        if (f.Length >= 128 && f[0] == 'D' && f[1] == 'D' && f[2] == 'S')
         {
             var four = System.Text.Encoding.ASCII.GetString(f, 84, 4).Trim('\0');
             var size = $"{BitConverter.ToInt32(f, 16)}x{BitConverter.ToInt32(f, 12)}";
-            return four == "DX10" ? $"DDS DXGI {BitConverter.ToInt32(f, 128)} {size}" : $"DDS {(four.Length > 0 ? four : "RGB")} {size}";
+            return four == "DX10" && f.Length > 148 ? $"DDS DXGI {BitConverter.ToInt32(f, 128)} {size}" : $"DDS {(four.Length > 0 ? four : "RGB")} {size}";
         }
         return "PNG/JPG";
     }

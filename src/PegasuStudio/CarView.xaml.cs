@@ -21,6 +21,8 @@ public partial class CarView : UserControl
     private Point3D _target = new(0, 0.55, 0);
     private readonly Dictionary<GeometryModel3D, Kn5Mesh> _parts = new();
     private GeometryModel3D? _selected;
+    private bool _free, _moving;
+    private readonly System.Diagnostics.Stopwatch _clock = new();
     private Material? _selectedMaterial;
 
     public event Action<string>? TitleChanged;
@@ -42,8 +44,8 @@ public partial class CarView : UserControl
     {
         SkinsLabel.Text = "Skins";
         BareBox.Content = L.T("Modelo sem textura", "Bare model");
-        Hint.Text = L.T("Arraste = girar · Botão do meio = mover · W A S D Q E = andar · R = recentrar · Scroll = zoom · Ctrl + scroll = FOV · Clique = inspecionar peça",
-            "Drag = rotate · Middle button = pan · W A S D Q E = move · R = reset · Scroll = zoom · Ctrl + scroll = FOV · Click = inspect part");
+        Hint.Text = L.T("Arraste = girar · Botão do meio = mover · W A S D Q E = voar (Shift rápido, Ctrl devagar) · Duplo clique no vazio ou R = recentrar · Scroll = zoom · Ctrl + scroll = FOV · Clique = inspecionar peça",
+            "Drag = rotate · Middle button = pan · W A S D Q E = fly (Shift fast, Ctrl slow) · Double click empty space or R = recentre · Scroll = zoom · Ctrl + scroll = FOV · Click = inspect part");
         Hint.TextWrapping = TextWrapping.Wrap;
         Info.Text = $"{_car.Name} · {_car.Subtitle}";
         WarningText.Text = L.T("Este modelo parece estar protegido pelo autor, por isso aparece deformado. O PEGASU não remove essa proteção.",
@@ -138,6 +140,12 @@ public partial class CarView : UserControl
             diffuse = diffuse.WithDetail(detail, m.Props.GetValueOrDefault("detailUVMultiplier", 1));
         if (kind == 1) diffuse = diffuse.Cutout(normalAlpha ? Texture(m, "txNormal", skin) : null);
 
+        if (m.Props.TryGetValue("ksAmbient", out var ambient) && m.Props.TryGetValue("ksDiffuse", out var light))
+        {
+            var factor = Math.Clamp((ambient + light) / 0.4f, 0.04f, 1f);
+            if (factor < 1) diffuse = diffuse.Shade(factor);
+        }
+
         var brush = new ImageBrush(diffuse.ToBitmap(kind != 0))
         {
             TileMode = TileMode.Tile,
@@ -160,6 +168,11 @@ public partial class CarView : UserControl
     {
         _last = _down = e.GetPosition(Stage);
         Stage.Focus();
+        if (e.ChangedButton == MouseButton.Left && e.ClickCount == 2 && HitPart(e.GetPosition(View)) == null)
+        {
+            Recentre();
+            return;
+        }
         Stage.CaptureMouse();
     }
 
@@ -183,36 +196,75 @@ public partial class CarView : UserControl
             var up = Vector3D.CrossProduct(right, Camera.LookDirection);
             up.Normalize();
             _target += (up * delta.Y - right * delta.X) * (_distance * 0.0012);
+            _free = true;
         }
         else if (e.LeftButton == MouseButtonState.Pressed)
         {
-            _yaw -= delta.X * 0.008;
-            _pitch = Math.Clamp(_pitch + delta.Y * 0.006, -1.4, 1.4);
+            var position = _target + Offset();
+            var speed = _free ? 0.5 : 1;
+            _yaw -= delta.X * 0.008 * speed;
+            _pitch = Math.Clamp(_pitch + delta.Y * 0.006 * speed, -1.4, 1.4);
+            if (_free) _target = position - Offset(); // look around from where the camera is
         }
+        UpdateCamera();
+    }
+
+    private static readonly Key[] MoveKeys = { Key.W, Key.A, Key.S, Key.D, Key.Q, Key.E };
+
+    private Vector3D Offset() =>
+        new Vector3D(Math.Sin(_yaw) * Math.Cos(_pitch), Math.Sin(_pitch), Math.Cos(_yaw) * Math.Cos(_pitch)) * _distance;
+
+    private void Recentre()
+    {
+        _free = false;
+        _target = new Point3D(0, 0.55, 0);
+        _distance = 7;
+        _pitch = Math.Clamp(_pitch, -0.2, 0.8);
         UpdateCamera();
     }
 
     private void Move(object sender, KeyEventArgs e)
     {
-        if (Keyboard.Modifiers != ModifierKeys.None) return;
-        var forward = new Vector3D(-Math.Sin(_yaw), 0, -Math.Cos(_yaw)) * 0.15;
-        var right = new Vector3D(Math.Cos(_yaw), 0, -Math.Sin(_yaw)) * 0.15;
-        switch (e.Key)
+        if (e.Key == Key.R) { Camera.FieldOfView = 35; Recentre(); e.Handled = true; return; }
+        if (!MoveKeys.Contains(e.Key)) return;
+        e.Handled = true; // Ctrl+W means "walk slowly" here, not "close tab"
+        if (_moving) return;
+        _moving = _free = true;
+        _clock.Restart();
+        CompositionTarget.Rendering += Step;
+    }
+
+    // Runs once per screen frame while a movement key is held.
+    private void Step(object? sender, EventArgs e)
+    {
+        var seconds = Math.Min(_clock.Elapsed.TotalSeconds, 0.1);
+        _clock.Restart();
+        if (!Stage.IsKeyboardFocused || !MoveKeys.Any(Keyboard.IsKeyDown))
         {
-            case Key.W: _target += forward; break;
-            case Key.S: _target -= forward; break;
-            case Key.D: _target += right; break;
-            case Key.A: _target -= right; break;
-            case Key.E: _target += new Vector3D(0, 0.1, 0); break;
-            case Key.Q: _target -= new Vector3D(0, 0.1, 0); break;
-            case Key.R: _target = new Point3D(0, 0.55, 0); _distance = 7; Camera.FieldOfView = 35; break;
-            default: return;
+            _moving = false;
+            CompositionTarget.Rendering -= Step;
+            return;
         }
-        e.Handled = true;
+
+        var forward = -Offset() / _distance;
+        var right = new Vector3D(Math.Cos(_yaw), 0, -Math.Sin(_yaw));
+        var direction = new Vector3D();
+        if (Keyboard.IsKeyDown(Key.W)) direction += forward;
+        if (Keyboard.IsKeyDown(Key.S)) direction -= forward;
+        if (Keyboard.IsKeyDown(Key.D)) direction += right;
+        if (Keyboard.IsKeyDown(Key.A)) direction -= right;
+        if (Keyboard.IsKeyDown(Key.E)) direction.Y += 1;
+        if (Keyboard.IsKeyDown(Key.Q)) direction.Y -= 1;
+        if (direction.LengthSquared < 0.01) return;
+        direction.Normalize();
+
+        var speed = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 6.0
+            : Keyboard.Modifiers.HasFlag(ModifierKeys.Control) ? 0.5 : 2.0; // metres per second
+        _target += direction * speed * seconds;
         UpdateCamera();
     }
 
-    private void Inspect(Point at)
+    private GeometryModel3D? HitPart(Point at)
     {
         GeometryModel3D? hit = null;
         VisualTreeHelper.HitTest(View, null, result =>
@@ -222,6 +274,12 @@ public partial class CarView : UserControl
             hit = part;
             return HitTestResultBehavior.Stop;
         }, new PointHitTestParameters(at));
+        return hit;
+    }
+
+    private void Inspect(Point at)
+    {
+        var hit = HitPart(at);
 
         if (_selected != null) _selected.Material = _selected.BackMaterial = _selectedMaterial;
         _selected = hit;
@@ -239,7 +297,7 @@ public partial class CarView : UserControl
         if (mesh.MaterialId >= 0 && mesh.MaterialId < _model.Materials.Count)
         {
             var m = _model.Materials[mesh.MaterialId];
-            text += $"\nMaterial: {m.Name}\nShader: {m.Shader}\nBlend {m.BlendMode} · AlphaTest {m.AlphaTested}";
+            text += $"\nMaterial: {m.Name}\nShader: {m.Shader}\nBlend {m.BlendMode} · AlphaTest {m.AlphaTested}\nksAmbient {m.Props.GetValueOrDefault("ksAmbient")} · ksDiffuse {m.Props.GetValueOrDefault("ksDiffuse")}";
             var skin = SkinBox.SelectedItem is string s ? Path.Combine(_folder, "skins", s) : null;
             foreach (var (slot, name) in m.Textures)
             {
@@ -258,6 +316,8 @@ public partial class CarView : UserControl
     {
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
             Camera.FieldOfView = Math.Clamp(Camera.FieldOfView - Math.Sign(e.Delta) * 3, 5, 100);
+        else if (_free)
+            _target += -Offset() / _distance * Math.Sign(e.Delta) * 0.35;
         else
             _distance = Math.Clamp(_distance * (e.Delta > 0 ? 0.88 : 1.14), 0.1, 60);
         UpdateCamera();
@@ -265,7 +325,7 @@ public partial class CarView : UserControl
 
     private void UpdateCamera()
     {
-        var offset = new Vector3D(Math.Sin(_yaw) * Math.Cos(_pitch), Math.Sin(_pitch), Math.Cos(_yaw) * Math.Cos(_pitch)) * _distance;
+        var offset = Offset();
         Camera.Position = _target + offset;
         Camera.LookDirection = -offset;
         Camera.UpDirection = new Vector3D(0, 1, 0);
