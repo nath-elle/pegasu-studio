@@ -261,10 +261,9 @@ public partial class CarView
     private void DrawToolbar()
     {
         Toolbar.Children.Clear();
-        foreach (var tool in Enum.GetValues<Tool>())
+        // Shapes live in their own panel.
+        foreach (var tool in new[] { Tool.Navigate, Tool.Brush, Tool.Eraser, Tool.Picker })
         {
-            if (tool == Tool.Rectangle)
-                Toolbar.Children.Add(new Border { Height = 1, Background = Ui.Brush("#2C3A4D"), Margin = new Thickness(2, 3, 2, 7) });
             var button = Ui.Button(Ui.Shape(Ui.Icon(tool), Ui.Brush("#EAF4FF")), () => SetTool(tool), tool == _tool, ToolName(tool));
             button.Padding = new Thickness(8);
             button.Margin = new Thickness(0, 0, 0, 3);

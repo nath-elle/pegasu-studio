@@ -56,6 +56,9 @@ public sealed class PaintDocument
     public readonly float Tiling;
     public bool Changed;
     private readonly HashSet<int> _pending = new();
+    // A painted tinted texture is saved with its colour fixed in: see Row.
+    private bool _baked;
+    private readonly bool _keepPattern;
     private readonly float _tintB = 1, _tintG = 1, _tintR = 1; // average paint colour of the detail texture
 
     public int Width => Base.Width;
@@ -70,6 +73,8 @@ public sealed class PaintDocument
         Detail = detail;
         Tinted = detail != null;
         Tiling = tiling;
+        // A pattern repeated more finely than the texture can hold becomes its average colour.
+        _keepPattern = detail != null && tiling * detail.Width <= image.Width * 2;
         Composed = (byte[])image.Data.Clone();
         if (detail != null)
         {
@@ -105,6 +110,7 @@ public sealed class PaintDocument
     {
         if (area.Width <= 0 || area.Height <= 0) return;
         var active = Visible(layers);
+        if (Rebake(active)) area = new Int32Rect(0, 0, Width, Height);
         if (area.Width * area.Height > 20000) Parallel.For(area.Y, area.Y + area.Height, y => Row(y, area, active));
         else for (var y = area.Y; y < area.Y + area.Height; y++) Row(y, area, active);
         for (var y = area.Y / Tile; y <= (area.Y + area.Height - 1) / Tile; y++)
@@ -115,12 +121,22 @@ public sealed class PaintDocument
     public void Compose(IReadOnlyCollection<int> tiles, IReadOnlyList<Layer> layers)
     {
         var active = Visible(layers);
+        if (Rebake(active)) tiles = Enumerable.Range(0, Columns * Rows).ToArray();
         Parallel.ForEach(tiles, tile =>
         {
             var area = TileRect(tile);
             for (var y = area.Y; y < area.Y + area.Height; y++) Row(y, area, active);
         });
         _pending.UnionWith(tiles);
+    }
+
+    // True when the whole texture has to change between the tinted and the fixed-colour form.
+    private bool Rebake((byte[] Data, float Opacity)[] active)
+    {
+        var baked = Tinted && active.Length > 0;
+        if (baked == _baked) return false;
+        _baked = baked;
+        return true;
     }
 
     private (byte[] Data, float Opacity)[] Visible(IReadOnlyList<Layer> layers) =>
@@ -154,9 +170,29 @@ public sealed class PaintDocument
                 r = Mix(r, data[at + 2] * shade, ref tr, cover);
                 a += (255 - a) * cover;
             }
-            Composed[at] = (byte)(b + 0.5f);
-            Composed[at + 1] = (byte)(g + 0.5f);
-            Composed[at + 2] = (byte)(r + 0.5f);
+            if (_baked)
+            {
+                // Video cards smooth colour and alpha separately. If painted and unpainted texels kept
+                // different alphas, every edge would get a pale outline, here and in the game.
+                // So the whole texture stores the colour as seen, fully opaque.
+                // Untouched texels keep the real detail pattern when the texture is large enough to hold it.
+                if (_keepPattern && a == Base.Data[at + 3])
+                {
+                    var d = (Wrap((int)((float)y / Height * Tiling * Detail!.Height), Detail.Height) * Detail.Width
+                        + Wrap((int)((float)x / Width * Tiling * Detail.Width), Detail.Width)) * 4;
+                    var keep = a / 255f;
+                    tb = Detail.Data[d] / 255f * (1 - keep) + keep;
+                    tg = Detail.Data[d + 1] / 255f * (1 - keep) + keep;
+                    tr = Detail.Data[d + 2] / 255f * (1 - keep) + keep;
+                }
+                b *= tb;
+                g *= tg;
+                r *= tr;
+                a = 255;
+            }
+            Composed[at] = (byte)(Math.Min(255, b) + 0.5f);
+            Composed[at + 1] = (byte)(Math.Min(255, g) + 0.5f);
+            Composed[at + 2] = (byte)(Math.Min(255, r) + 0.5f);
             Composed[at + 3] = (byte)(a + 0.5f);
         }
     }

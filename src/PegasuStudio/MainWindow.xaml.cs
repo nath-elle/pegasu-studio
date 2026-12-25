@@ -21,6 +21,8 @@ public partial class MainWindow : Window
         SourceInitialized += (_, _) => DarkTitleBar();
         LanguageButton.Content = Settings.Current.Language.ToUpperInvariant();
         KeyDown += Shortcuts;
+        PreviewKeyDown += IgnoreAlt;
+        PreviewKeyUp += IgnoreAlt;
         ContentRendered += (_, _) => FirstRun();
         if (Settings.Current.CarsFolder == null || !Directory.Exists(Settings.Current.CarsFolder))
         {
@@ -136,6 +138,11 @@ public partial class MainWindow : Window
         var plus = new Button { Content = "+" };
         plus.Click += (_, _) => NewHome();
         TabStrip.Children.Add(plus);
+    }
+
+    private static void IgnoreAlt(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.System && e.SystemKey is Key.LeftAlt or Key.RightAlt) e.Handled = true;
     }
 
     private void Shortcuts(object sender, KeyEventArgs e)
