@@ -177,7 +177,7 @@ float4 PS(V i) : SV_Target
             new InputElementDescription("NORMAL", 0, Format.R32G32B32_Float, 12, 0),
             new InputElementDescription("TEXCOORD", 0, Format.R32G32_Float, 24, 0)
         }, vs);
-        _constants = _device.CreateBuffer(new BufferDescription(Marshal.SizeOf<Constants>(), BindFlags.ConstantBuffer));
+        _constants = _device.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<Constants>(), BindFlags.ConstantBuffer));
         _sampler = _device.CreateSamplerState(new SamplerDescription
         {
             Filter = Filter.Anisotropic,
@@ -247,8 +247,8 @@ float4 PS(V i) : SV_Target
         {
             var texture = _device.CreateTexture2D(new Texture2DDescription
             {
-                Width = document.Width,
-                Height = document.Height,
+                Width = (uint)document.Width,
+                Height = (uint)document.Height,
                 MipLevels = 0,
                 ArraySize = 1,
                 Format = Format.B8G8R8A8_UNorm,
@@ -269,7 +269,7 @@ float4 PS(V i) : SV_Target
             var pointer = pin.AddrOfPinnedObject() + (area.Y * document.Width + area.X) * 4;
             _context.UpdateSubresource(entry.Texture, 0,
                 new Vortice.Mathematics.Box(area.X, area.Y, 0, area.X + area.Width, area.Y + area.Height, 1),
-                pointer, document.Width * 4, 0);
+                pointer, (uint)(document.Width * 4), 0u);
         }
         finally { pin.Free(); }
         _context.GenerateMips(entry.View);
@@ -291,8 +291,8 @@ float4 PS(V i) : SV_Target
     {
         var texture = _device.CreateTexture2D(new Texture2DDescription
         {
-            Width = image.Width,
-            Height = image.Height,
+            Width = (uint)image.Width,
+            Height = (uint)image.Height,
             MipLevels = 0,
             ArraySize = 1,
             Format = Format.B8G8R8A8_UNorm,
@@ -303,7 +303,7 @@ float4 PS(V i) : SV_Target
         });
         var view = _device.CreateShaderResourceView(texture);
         var pin = GCHandle.Alloc(image.Data, GCHandleType.Pinned);
-        try { _context.UpdateSubresource(texture, 0, null, pin.AddrOfPinnedObject(), image.Width * 4, 0); }
+        try { _context.UpdateSubresource(texture, 0, null, pin.AddrOfPinnedObject(), (uint)(image.Width * 4), 0u); }
         finally { pin.Free(); }
         _context.GenerateMips(view);
         texture.Dispose(); // the view keeps it alive
@@ -350,7 +350,7 @@ float4 PS(V i) : SV_Target
             {
                 int row = Math.Max(1, (w + 3) / 4) * block, size = row * Math.Max(1, (h + 3) / 4);
                 if (offset + size > f.Length) break;
-                levels.Add(new SubresourceData(pin.AddrOfPinnedObject() + offset, row, size));
+                levels.Add(new SubresourceData(pin.AddrOfPinnedObject() + offset, (uint)row, (uint)size));
                 offset += size;
                 w = Math.Max(1, w / 2);
                 h = Math.Max(1, h / 2);
@@ -358,9 +358,9 @@ float4 PS(V i) : SV_Target
             if (levels.Count == 0) return null;
             using var texture = _device.CreateTexture2D(new Texture2DDescription
             {
-                Width = width,
-                Height = height,
-                MipLevels = levels.Count,
+                Width = (uint)width,
+                Height = (uint)height,
+                MipLevels = (uint)levels.Count,
                 ArraySize = 1,
                 Format = format,
                 SampleDescription = new SampleDescription(1, 0),
@@ -384,8 +384,8 @@ float4 PS(V i) : SV_Target
 
         var description = new Texture2DDescription
         {
-            Width = width,
-            Height = height,
+            Width = (uint)width,
+            Height = (uint)height,
             MipLevels = 1,
             ArraySize = 1,
             Format = Format.B8G8R8A8_UNorm,
@@ -407,7 +407,7 @@ float4 PS(V i) : SV_Target
 
         using var resource = _shared.QueryInterface<IDXGIResource>();
         var handle = resource.SharedHandle;
-        _texture9 = _device9.CreateTexture(width, height, 1, D9.Usage.RenderTarget, D9.Format.A8R8G8B8, D9.Pool.Default, ref handle);
+        _texture9 = _device9.CreateTexture((uint)width, (uint)height, 1, D9.Usage.RenderTarget, D9.Format.A8R8G8B8, D9.Pool.Default, ref handle);
         Attach();
     }
 
@@ -500,9 +500,9 @@ float4 PS(V i) : SV_Target
         _context.PSSetShaderResource(0, diffuse!);
         _context.PSSetShaderResource(1, detail!);
         _context.PSSetShaderResource(2, cut!);
-        _context.IASetVertexBuffer(0, mesh.Vertices, Marshal.SizeOf<Vertex>());
+        _context.IASetVertexBuffer(0, mesh.Vertices, (uint)Marshal.SizeOf<Vertex>());
         _context.IASetIndexBuffer(mesh.Indices, Format.R16_UInt, 0);
-        _context.DrawIndexed(mesh.Mesh.Indices.Length, 0, 0);
+        _context.DrawIndexed((uint)mesh.Mesh.Indices.Length, 0, 0);
     }
 
     private void ReleaseTargets()
