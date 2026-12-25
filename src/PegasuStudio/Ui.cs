@@ -11,6 +11,14 @@ namespace PegasuStudio;
 /// <summary>Small building blocks of the editor interface.</summary>
 public static class Ui
 {
+    /// <summary>Set by the self test so that no window waits for a click.</summary>
+    public static bool Unattended;
+
+    public static void Inform(string text)
+    {
+        if (!Unattended) MessageBox.Show(text, "PEGASU Studio");
+    }
+
     public static SolidColorBrush Brush(string color) => new((Color)ColorConverter.ConvertFromString(color));
     public const string Accent = "#2F6FAE", Idle = "#222B39";
 

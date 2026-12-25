@@ -701,7 +701,7 @@ public partial class CarView
             _session.Unsaved = false;
             if (!_car.Skins.Contains(name, StringComparer.OrdinalIgnoreCase)) _car.Skins.Add(name);
             Mouse.OverrideCursor = null;
-            MessageBox.Show(L.T($"Skin salva na pasta “{name}”. Ela já aparece no jogo.", $"Skin saved to “{name}”. It now shows up in the game."), "PEGASU Studio");
+            Ui.Inform(L.T($"Skin salva na pasta “{name}”. Ela já aparece no jogo.", $"Skin saved to “{name}”. It now shows up in the game."));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

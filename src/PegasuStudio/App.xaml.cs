@@ -11,6 +11,12 @@ public partial class App : System.Windows.Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args.Length == 2 && e.Args[0] == "--selftest")
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            SelfTest.Run(this, e.Args[1]);
+            return;
+        }
         DispatcherUnhandledException += (_, args) =>
         {
             Log(args.Exception);
@@ -22,6 +28,7 @@ public partial class App : System.Windows.Application
             _reporting = false;
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) => Log(args.ExceptionObject as Exception);
+        new MainWindow().Show();
     }
 
     public static void Log(Exception? error)

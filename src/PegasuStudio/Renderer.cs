@@ -93,10 +93,10 @@ float4 PS(V i) : SV_Target
     if (Extra.w > 0.5)
     {
         float3 d = i.w - Center.xyz;
+        float s = Shape(dot(d, Right.xyz), dot(d, Up.xyz), Right.w, Up.w, (int)Normal.w);
+        float px = max(fwidth(s), 1e-6);
         if (abs(dot(d, Normal.xyz)) < Center.w && dot(normalize(i.n), Normal.xyz) > 0.15)
         {
-            float s = Shape(dot(d, Right.xyz), dot(d, Up.xyz), Right.w, Up.w, (int)Normal.w);
-            float px = max(fwidth(s), 1e-6);
             if (s < 0) c.rgb = lerp(c.rgb, Color.rgb, 0.55);
             c.rgb = lerp(c.rgb, float3(1, 1, 1), saturate(1.5 - abs(s) / px));
             c.rgb = lerp(c.rgb, float3(0, 0, 0), saturate(1.5 - abs(s - 2 * px) / px) * 0.7);
@@ -151,8 +151,11 @@ float4 PS(V i) : SV_Target
 
     public Renderer()
     {
-        D3D11.D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport,
-            new[] { FeatureLevel.Level_11_0 }, out ID3D11Device? device, out ID3D11DeviceContext? context).CheckError();
+        var levels = new[] { FeatureLevel.Level_11_0 };
+        if (D3D11.D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport, levels,
+                out ID3D11Device? device, out ID3D11DeviceContext? context).Failure)
+            // No usable video card: draw with the processor.
+            D3D11.D3D11CreateDevice(null, DriverType.Warp, DeviceCreationFlags.BgraSupport, levels, out device, out context).CheckError();
         _device = device!;
         _context = context!;
 
@@ -426,6 +429,8 @@ float4 PS(V i) : SV_Target
     {
         if (_colorView == null || _depthView == null || !Image.IsFrontBufferAvailable) return;
         Image.Lock();
+        try
+        {
         _context.OMSetRenderTargets(_colorView, _depthView);
         _context.RSSetViewport(0, 0, _width, _height);
         _context.ClearRenderTargetView(_colorView, new Vortice.Mathematics.Color4(0.102f, 0.129f, 0.173f, 1f));
@@ -457,7 +462,8 @@ float4 PS(V i) : SV_Target
         _context.ResolveSubresource(_shared!, 0, _colorMs!, 0, Format.B8G8R8A8_UNorm);
         _context.Flush();
         Image.AddDirtyRect(new Int32Rect(0, 0, Image.PixelWidth, Image.PixelHeight));
-        Image.Unlock();
+        }
+        finally { Image.Unlock(); }
     }
 
     private void Draw(GpuMesh mesh, Matrix4x4 viewProjection, Vector3 eye, bool bare, GpuMesh? selected,
