@@ -2,12 +2,14 @@
 
 Editor de skins para Assetto Corsa (Windows). / Assetto Corsa skin editor (Windows).
 
-## Versão 0.3
-- Pintura sobre a superfície: pincel, retângulo, quadrado, triângulo, círculo
-- Camadas (visível, opacidade, ordem), roda de cores, preto/branco, conta-gotas
-- Desfazer/refazer e histórico; projeto `.pegasu` e salvamento automático
-- Salva sempre em uma skin nova (DDS sem compressão com mipmaps); nunca sobrescreve as originais
-- Edição de `ui_skin.json`; câmera em 1ª/3ª pessoa (V); contador de FPS
+## Versão 0.4
+- Novo motor 3D em Direct3D 11 (desenha só quando algo muda; texturas compactadas direto na placa, inclusive BC7)
+- Carro em tela cheia, painéis flutuantes (mover, redimensionar, fechar, reabrir em Janela)
+- Barra de ferramentas, barra de opções, camadas no estilo editor de imagem
+- Prévia do pincel e das formas sobre o carro; tamanho de 1 mm a 2 m; resolução de pintura 1024/2048/4096
+- Pintar todas as peças ou só uma; borracha; registro de erros em `pegasu-crash.log`
+
+Bibliotecas: Vortice.Windows (MIT).
 
 ## Baixar o programa
 Aba **Actions** → execução mais recente com ✓ → **Artifacts** → `PEGASU-Studio-win64`.

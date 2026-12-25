@@ -1,0 +1,789 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace PegasuStudio;
+
+/// <summary>Menus, toolbar, floating panels, skins and saving.</summary>
+public partial class CarView
+{
+    private PaintSession _session = new();
+    private Color _color = Color.FromRgb(230, 25, 25);
+    private readonly List<Color> _recent = new();
+    private readonly DispatcherTimer _autosave = new() { Interval = TimeSpan.FromSeconds(60) };
+    private bool _changedSinceAutosave, _filling;
+
+    private readonly Dictionary<string, FloatPanel> _panels = new();
+    private readonly ColorWheel _wheel = new();
+    private Slider _shade = null!;
+    private readonly Border _swatch = new() { Width = 40, Height = 30, CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 0, 8, 0) };
+    private readonly TextBox _hex = new();
+    private readonly WrapPanel _recentBox = new();
+    private readonly ListBox _layerList = new();
+    private readonly ListBox _historyList = new();
+    private readonly ListBox _partList = new();
+    private readonly TextBox _layerName = new();
+    private Slider _layerOpacity = null!;
+    private readonly TextBox _folderName = new();
+    private readonly Dictionary<string, TextBox> _ui = new();
+    private Slider? _sizeSlider;
+    private TextBlock? _sizeText;
+
+    public bool HasUnsavedWork => _session.Unsaved;
+    private string? SkinFolder => _skin == null ? null : Path.Combine(_folder, "skins", _skin);
+    private string AutosavePath => Path.Combine(AppContext.BaseDirectory, "autosave", _car.Id + ".pegasu");
+    private static uint Argb(Color c) => 0xFF000000 | (uint)(c.R << 16 | c.G << 8 | c.B);
+
+    private void SetupEditor()
+    {
+        _shade = Ui.Slider(-1, 1, 0, _ => FromWheel());
+        _layerOpacity = Ui.Slider(0, 1, 1, value =>
+        {
+            if (_filling) return;
+            PaintUp();
+            _session.ActiveLayer.Opacity = value;
+            _session.Recompose(_session.ActiveLayer);
+            _session.Unsaved = _changedSinceAutosave = _redraw = true;
+        });
+        _wheel.Picked += FromWheel;
+        _hex.KeyDown += (_, e) => { if (e.Key == Key.Enter) FromHex(); };
+        _hex.LostFocus += (_, _) => FromHex();
+        _layerName.KeyDown += (_, e) => { if (e.Key == Key.Enter) Rename(); };
+        _layerName.LostFocus += (_, _) => Rename();
+        _layerList.SelectionChanged += (_, _) =>
+        {
+            if (_filling || _layerList.SelectedIndex < 0) return;
+            PaintUp();
+            _session.Active = _session.Layers.Count - 1 - _layerList.SelectedIndex;
+            FillLayers();
+        };
+        _historyList.SelectionChanged += (_, _) =>
+        {
+            if (!_filling && _historyList.SelectedIndex >= 0) Change(s => s.GoTo(_historyList.SelectedIndex));
+        };
+        _partList.SelectionChanged += (_, _) =>
+        {
+            if (_filling || _partList.SelectedItem is not ListBoxItem { Tag: GpuMesh mesh }) return;
+            _isolate = true;
+            SelectPart(mesh);
+            DrawOptions();
+        };
+        Stage.LostMouseCapture += (_, _) => PaintUp();
+        PreviewKeyDown += Shortcut;
+        _autosave.Tick += (_, _) => Autosave();
+        _autosave.Start();
+
+        BuildPanels();
+        LoadUiFields();
+        _folderName.Text = "pegasu_" + (_skin ?? "skin");
+        SetColor(_color, false);
+        ApplyLanguage();
+    }
+
+    public void Shutdown()
+    {
+        _autosave.Stop();
+        CompositionTarget.Rendering -= Frame;
+        Settings.Current.Save();
+        _renderer?.Dispose();
+        _renderer = null;
+        // Closing on purpose means the recovery copy is no longer wanted.
+        try { File.Delete(AutosavePath); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    // ---------- layout ----------
+
+    private static readonly string[] PanelIds = { "color", "layers", "shapes", "parts", "history", "skin" };
+
+    private string PanelName(string id) => id switch
+    {
+        "color" => L.T("Cor", "Colour"),
+        "layers" => L.T("Camadas", "Layers"),
+        "shapes" => L.T("Formas", "Shapes"),
+        "parts" => L.T("Peças", "Parts"),
+        "history" => L.T("Histórico", "History"),
+        _ => L.T("Salvar skin", "Save skin")
+    };
+
+    private static PanelState Default(string id) => id switch
+    {
+        "color" => new PanelState { X = -252, Y = 8, Width = 244, Height = 390 },
+        "layers" => new PanelState { X = -252, Y = 406, Width = 244, Height = 300 },
+        "shapes" => new PanelState { X = 250, Y = -108, Width = 310, Height = 100 },
+        "parts" => new PanelState { X = 8, Y = 8, Width = 220, Height = 260, Open = false },
+        "history" => new PanelState { X = 8, Y = 280, Width = 220, Height = 260, Open = false },
+        _ => new PanelState { X = -512, Y = 8, Width = 250, Height = 520, Open = false }
+    };
+
+    private readonly StackPanel _colorBody = new();
+    private readonly DockPanel _layersBody = new();
+    private readonly WrapPanel _shapesBody = new();
+    private readonly DockPanel _partsBody = new();
+    private readonly DockPanel _historyBody = new();
+    private readonly StackPanel _skinBody = new();
+
+    private void BuildPanels()
+    {
+        foreach (var id in PanelIds)
+        {
+            UIElement content = id switch
+            {
+                "color" => _colorBody, "layers" => _layersBody, "shapes" => _shapesBody,
+                "parts" => _partsBody, "history" => _historyBody, _ => _skinBody
+            };
+            _panels[id] = new FloatPanel(Panels, id, Default(id), content, id is "color" or "skin" or "shapes");
+        }
+    }
+
+    public void ApplyLanguage()
+    {
+        foreach (var (id, panel) in _panels) panel.Title = PanelName(id).ToUpperInvariant();
+        WarningText.Text = L.T("Este modelo parece estar protegido pelo autor, por isso aparece deformado. O PEGASU não remove essa proteção.",
+            "This model appears to be protected by its author, so it shows up distorted. PEGASU does not remove that protection.");
+        DrawTopBar();
+        DrawToolbar();
+        DrawOptions();
+        DrawColorPanel();
+        DrawLayersPanel();
+        DrawShapes();
+        DrawPartsPanel();
+        DrawHistoryPanel();
+        DrawSkinPanel();
+        FillLayers();
+        FillParts();
+    }
+
+    private void DrawTopBar()
+    {
+        TopBar.Children.Clear();
+        var save = Ui.Button(L.T("Salvar skin", "Save skin"), () => _panels["skin"].SetOpen(true), true);
+        save.Margin = new Thickness(8, 0, 0, 4);
+        DockPanel.SetDock(save, Dock.Right);
+        TopBar.Children.Add(save);
+
+        var skins = Ui.Menu($"Skin: {_skin ?? "-"}  ▾", () => _car.Skins.Select(s =>
+            (s, string.Equals(s, _skin, StringComparison.OrdinalIgnoreCase), (Action)(() => ChangeSkin(s)))));
+        skins.Background = Ui.Brush(Ui.Idle);
+        DockPanel.SetDock(skins, Dock.Right);
+        TopBar.Children.Add(skins);
+
+        var menus = new StackPanel { Orientation = Orientation.Horizontal };
+        menus.Children.Add(Ui.Menu(L.T("Arquivo", "File"), () => new (string, bool, Action)[]
+        {
+            (L.T("Salvar como skin   Ctrl+S", "Save as skin   Ctrl+S"), false, SaveSkin),
+            (L.T("Salvar projeto…", "Save project…"), false, SaveProject),
+            (L.T("Abrir projeto…", "Open project…"), false, OpenProject)
+        }));
+        menus.Children.Add(Ui.Menu(L.T("Editar", "Edit"), () => new (string, bool, Action)[]
+        {
+            (L.T("Desfazer   Ctrl+Z", "Undo   Ctrl+Z"), false, Undo),
+            (L.T("Refazer   Ctrl+Y", "Redo   Ctrl+Y"), false, Redo)
+        }));
+        menus.Children.Add(Ui.Menu(L.T("Exibir", "View"), () => new (string, bool, Action)[]
+        {
+            (L.T("Câmera livre em 1ª pessoa   V", "First-person free camera   V"), _firstPerson, ToggleCamera),
+            (L.T("Recentrar o carro   R", "Recentre the car   R"), false, () => { _fov = 35; Recentre(); }),
+            (L.T("Modelo sem textura", "Bare model"), _bare, () => { _bare = !_bare; _redraw = true; }),
+            (L.T("Contador de FPS", "FPS counter"), _showFps, () => _showFps = !_showFps)
+        }));
+        menus.Children.Add(Ui.Menu(L.T("Janela", "Window"), () => PanelIds
+            .Select(id => (PanelName(id), _panels[id].State.Open, (Action)(() => _panels[id].SetOpen(!_panels[id].State.Open))))
+            .Append((L.T("Restaurar posições", "Reset layout"), false, ResetLayout))));
+        menus.Children.Add(Ui.Menu(L.T("Ajuda", "Help"), () => new (string, bool, Action)[]
+        {
+            (L.T("Atalhos", "Shortcuts"), false, ShowHelp)
+        }));
+        menus.Children.Add(new TextBlock
+        {
+            Text = $"{_car.Name} · {_car.Subtitle}", Foreground = Ui.Brush("#6F859C"),
+            Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, FontSize = 12
+        });
+        TopBar.Children.Add(menus);
+    }
+
+    private void ResetLayout()
+    {
+        Panels.Children.Clear();
+        _panels.Clear();
+        Settings.Current.Panels.Clear();
+        foreach (var body in new Panel[] { _colorBody, _layersBody, _shapesBody, _partsBody, _historyBody, _skinBody })
+            Detach(body);
+        BuildPanels();
+        ApplyLanguage();
+        Settings.Current.Save();
+    }
+
+    private static void Detach(FrameworkElement element)
+    {
+        if (element.Parent is ContentControl c) c.Content = null;
+        else if (element.Parent is Decorator d) d.Child = null;
+    }
+
+    private void ShowHelp() => MessageBox.Show(L.T(
+        "Girar: botão direito (ou esquerdo fora do carro)\nMover: botão do meio\nVoar: W A S D Q E (Shift rápido, Ctrl devagar)\nRecentrar: R ou duplo clique no vazio\n1ª/3ª pessoa: V\n\nPincel: B   Borracha: X   Conta-gotas: I   Mover: M\nTamanho: Ctrl+scroll ou [ ]\nLargura da forma: Shift+scroll\nGirar a forma: Alt+scroll\nZoom (FOV): Ctrl+scroll com a ferramenta Mover\nDesfazer / refazer: Ctrl+Z / Ctrl+Y",
+        "Rotate: right button (or left outside the car)\nPan: middle button\nFly: W A S D Q E (Shift fast, Ctrl slow)\nRecentre: R or double click on empty space\n1st/3rd person: V\n\nBrush: B   Eraser: X   Picker: I   Move: M\nSize: Ctrl+scroll or [ ]\nShape width: Shift+scroll\nRotate shape: Alt+scroll\nZoom (FOV): Ctrl+scroll with the Move tool\nUndo / redo: Ctrl+Z / Ctrl+Y"), "PEGASU Studio");
+
+    private void ToggleCamera()
+    {
+        _firstPerson = !_firstPerson;
+        DrawOptions();
+    }
+
+    private string ToolName(Tool tool) => tool switch
+    {
+        Tool.Navigate => L.T("Mover", "Move"),
+        Tool.Brush => L.T("Pincel", "Brush"),
+        Tool.Eraser => L.T("Borracha", "Eraser"),
+        Tool.Picker => L.T("Conta-gotas", "Picker"),
+        Tool.Rectangle => L.T("Retângulo", "Rectangle"),
+        Tool.Square => L.T("Quadrado", "Square"),
+        Tool.Triangle => L.T("Triângulo", "Triangle"),
+        _ => L.T("Círculo", "Circle")
+    };
+
+    private void SetTool(Tool tool)
+    {
+        PaintUp();
+        _tool = tool;
+        _aspect = 1;
+        _angle = 0;
+        _preview.Active = false;
+        _redraw = true;
+        DrawToolbar();
+        DrawOptions();
+        DrawShapes();
+    }
+
+    private void DrawToolbar()
+    {
+        Toolbar.Children.Clear();
+        foreach (var tool in Enum.GetValues<Tool>())
+        {
+            if (tool == Tool.Rectangle)
+                Toolbar.Children.Add(new Border { Height = 1, Background = Ui.Brush("#2C3A4D"), Margin = new Thickness(2, 3, 2, 7) });
+            var button = Ui.Button(Ui.Shape(Ui.Icon(tool), Ui.Brush("#EAF4FF")), () => SetTool(tool), tool == _tool, ToolName(tool));
+            button.Padding = new Thickness(8);
+            button.Margin = new Thickness(0, 0, 0, 3);
+            Toolbar.Children.Add(button);
+        }
+    }
+
+    private void DrawShapes()
+    {
+        _shapesBody.Children.Clear();
+        foreach (var tool in new[] { Tool.Rectangle, Tool.Square, Tool.Triangle, Tool.Circle })
+        {
+            var tile = new StackPanel { Width = 48 };
+            tile.Children.Add(Ui.Shape(Ui.Icon(tool), Ui.Brush("#EAF4FF"), 24));
+            var label = Ui.Label(ToolName(tool));
+            label.HorizontalAlignment = HorizontalAlignment.Center;
+            label.FontSize = 9;
+            tile.Children.Add(label);
+            _shapesBody.Children.Add(Ui.Button(tile, () => SetTool(tool), tool == _tool));
+        }
+    }
+
+    // Options of the current tool, like the bar on top of image editors.
+    private void DrawOptions()
+    {
+        Options.Children.Clear();
+        _sizeSlider = null;
+        _sizeText = null;
+        void Add(UIElement element) => Options.Children.Add(element);
+        void Text(string text) => Add(new Border { Child = Ui.Label(text), Margin = new Thickness(8, 0, 6, 4) });
+        Add(new Border { Child = Ui.Label(ToolName(_tool).ToUpperInvariant(), "#EAF4FF"), Margin = new Thickness(0, 0, 10, 4) });
+
+        if (_tool is not (Tool.Navigate or Tool.Picker))
+        {
+            Text(L.T("Tamanho", "Size"));
+            // Logarithmic: fine control from 1 mm to 2 m.
+            _sizeSlider = Ui.Slider(0, 1, Math.Log(_size / 0.001) / Math.Log(2000), t => SetSize(0.001 * Math.Pow(2000, t), false), 130);
+            Add(_sizeSlider);
+            _sizeText = Ui.Label(SizeText(), "#EAF4FF");
+            _sizeText.Width = 52;
+            Add(new Border { Child = _sizeText, Margin = new Thickness(6, 0, 0, 4) });
+            if (_tool is Tool.Brush or Tool.Eraser)
+            {
+                Text(L.T("Dureza", "Hardness"));
+                Add(Ui.Slider(0, 1, _hardness, v => _hardness = v, 80));
+            }
+            Text(L.T("Opacidade", "Opacity"));
+            Add(Ui.Slider(0.02, 1, _opacity, v => _opacity = v, 80));
+            if (_tool >= Tool.Rectangle)
+                Add(Ui.Button(L.T("Cada forma em nova camada", "New layer per shape"), () => { _shapeLayer = !_shapeLayer; DrawOptions(); }, _shapeLayer));
+
+            Text(L.T("Pintar", "Paint"));
+            Add(Ui.Button(L.T("Todas as peças", "All parts"), () => SetIsolate(false), !_isolate));
+            Add(Ui.Button(L.T("Só uma peça", "One part"), () => SetIsolate(true), _isolate));
+            if (_isolate && _selected == null) Text(L.T("clique na peça", "click the part"));
+
+            Add(Ui.Menu(L.T($"Resolução {Settings.Current.PaintSize} ▾", $"Resolution {Settings.Current.PaintSize} ▾"), () =>
+                new[] { 1024, 2048, 4096 }.Select(size => (
+                    size == 4096 ? L.T("4096 (pesado)", "4096 (heavy)") : size.ToString(),
+                    Settings.Current.PaintSize == size,
+                    (Action)(() =>
+                    {
+                        Settings.Current.PaintSize = size;
+                        Settings.Current.Save();
+                        DrawOptions();
+                        MessageBox.Show(L.T("Vale para texturas que você ainda não pintou nesta aba.",
+                            "Applies to textures you have not painted in this tab yet."), "PEGASU Studio");
+                    })))));
+        }
+        else if (_tool == Tool.Navigate)
+        {
+            Add(Ui.Button(_firstPerson ? L.T("Câmera: 1ª pessoa (V)", "Camera: 1st person (V)") : L.T("Câmera: 3ª pessoa (V)", "Camera: 3rd person (V)"), ToggleCamera));
+            Add(Ui.Button(L.T("Recentrar (R)", "Recentre (R)"), () => { _fov = 35; Recentre(); }));
+        }
+    }
+
+    private string SizeText() => _size < 0.01 ? $"{_size * 1000:0.0} mm" : $"{_size * 100:0.0} cm";
+
+    private void SetSize(double size, bool moveSlider = true)
+    {
+        _size = Math.Clamp(size, 0.001, 2);
+        if (_sizeText != null) _sizeText.Text = SizeText();
+        if (moveSlider && _sizeSlider != null) _sizeSlider.Value = Math.Log(_size / 0.001) / Math.Log(2000);
+    }
+
+    private void SetIsolate(bool on)
+    {
+        _isolate = on;
+        if (!on) SelectPart(null);
+        else _panels["parts"].SetOpen(true);
+        _redraw = true;
+        DrawOptions();
+        DrawPartsPanel();
+    }
+
+    // ---------- colour ----------
+
+    private void DrawColorPanel()
+    {
+        _colorBody.Children.Clear();
+        Detach(_wheel);
+        _wheel.HorizontalAlignment = HorizontalAlignment.Center;
+        _colorBody.Children.Add(_wheel);
+        _colorBody.Children.Add(Ui.Label(L.T("Preto  ←  cor  →  branco", "Black  ←  colour  →  white")));
+        _colorBody.Children.Add(Fresh(_shade));
+        var row = new DockPanel { Margin = new Thickness(0, 8, 0, 8) };
+        DockPanel.SetDock(_swatch, Dock.Left);
+        row.Children.Add(Fresh(_swatch));
+        row.Children.Add(Fresh(_hex));
+        _colorBody.Children.Add(row);
+        _colorBody.Children.Add(Fresh(_recentBox));
+        DrawRecent();
+    }
+
+    // Lets an element that is kept between redraws be placed again.
+    private static T Fresh<T>(T element) where T : FrameworkElement
+    {
+        if (element.Parent is Panel panel) panel.Children.Remove(element);
+        return element;
+    }
+
+    private void DrawRecent()
+    {
+        _recentBox.Children.Clear();
+        var basics = new[] { Colors.White, Colors.Black, Color.FromRgb(230, 25, 25), Color.FromRgb(255, 140, 0),
+            Color.FromRgb(255, 215, 0), Color.FromRgb(30, 180, 75), Color.FromRgb(30, 110, 230), Color.FromRgb(140, 60, 200) };
+        foreach (var color in _recent.Concat(basics).Distinct().Take(16))
+        {
+            var box = new Border
+            {
+                Width = 21, Height = 21, Margin = new Thickness(0, 0, 5, 5), CornerRadius = new CornerRadius(4),
+                Background = new SolidColorBrush(color), BorderBrush = Ui.Brush("#3A4A60"), BorderThickness = new Thickness(1), Cursor = Cursors.Hand
+            };
+            box.MouseLeftButtonDown += (_, _) => SetColor(color, true);
+            _recentBox.Children.Add(box);
+        }
+    }
+
+    private void FromWheel()
+    {
+        var full = ColorWheel.FromHsv(_wheel.Hue, _wheel.Saturation, 1);
+        var t = _shade.Value;
+        byte Mix(byte v) => (byte)(t < 0 ? v * (1 + t) : v + (255 - v) * t);
+        SetColor(Color.FromRgb(Mix(full.R), Mix(full.G), Mix(full.B)), false);
+    }
+
+    private void SetColor(Color color, bool remember)
+    {
+        _color = color;
+        _swatch.Background = new SolidColorBrush(color);
+        _hex.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+        if (!remember) return;
+        _recent.Remove(color);
+        _recent.Insert(0, color);
+        DrawRecent();
+    }
+
+    private void FromHex()
+    {
+        try
+        {
+            var color = (Color)ColorConverter.ConvertFromString("#" + _hex.Text.Trim().TrimStart('#'));
+            SetColor(Color.FromRgb(color.R, color.G, color.B), true);
+        }
+        catch (FormatException) { SetColor(_color, false); }
+    }
+
+    // ---------- layers, history, parts ----------
+
+    private void DrawLayersPanel()
+    {
+        _layersBody.Children.Clear();
+        var top = new StackPanel();
+        top.Children.Add(Ui.Label(L.T("Opacidade da camada", "Layer opacity")));
+        top.Children.Add(Fresh(_layerOpacity));
+        DockPanel.SetDock(top, Dock.Top);
+        _layersBody.Children.Add(top);
+
+        var bottom = new StackPanel();
+        bottom.Children.Add(Fresh(_layerName));
+        var buttons = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        buttons.Children.Add(Ui.Button("＋", () => Change(s => s.AddLayer(new Layer { Name = L.T("Camada ", "Layer ") + (s.Layers.Count + 1) },
+            L.T("Nova camada", "New layer"))), false, L.T("Nova camada", "New layer")));
+        buttons.Children.Add(Ui.Button("▲", () => Change(s => s.MoveActive(1, L.T("Subir camada", "Layer up"))), false, L.T("Subir", "Up")));
+        buttons.Children.Add(Ui.Button("▼", () => Change(s => s.MoveActive(-1, L.T("Descer camada", "Layer down"))), false, L.T("Descer", "Down")));
+        buttons.Children.Add(Ui.Button(L.T("Preencher", "Fill"), Fill, false, L.T("Cobre a textura com a cor atual", "Covers the texture with the current colour")));
+        buttons.Children.Add(Ui.Button("✕", () => Change(s => s.RemoveActive(L.T("Apagar camada", "Delete layer"))), false, L.T("Apagar camada", "Delete layer")));
+        bottom.Children.Add(buttons);
+        DockPanel.SetDock(bottom, Dock.Bottom);
+        _layersBody.Children.Add(bottom);
+        _layersBody.Children.Add(Fresh(_layerList));
+    }
+
+    private void DrawHistoryPanel()
+    {
+        _historyBody.Children.Clear();
+        var buttons = new WrapPanel();
+        buttons.Children.Add(Ui.Button(L.T("Desfazer", "Undo"), Undo));
+        buttons.Children.Add(Ui.Button(L.T("Refazer", "Redo"), Redo));
+        DockPanel.SetDock(buttons, Dock.Top);
+        _historyBody.Children.Add(buttons);
+        _historyBody.Children.Add(Fresh(_historyList));
+    }
+
+    private void DrawPartsPanel()
+    {
+        _partsBody.Children.Clear();
+        var buttons = new WrapPanel();
+        buttons.Children.Add(Ui.Button(L.T("Todas", "All"), () => SetIsolate(false), !_isolate));
+        buttons.Children.Add(Ui.Button(L.T("Só uma", "One"), () => SetIsolate(true), _isolate));
+        DockPanel.SetDock(buttons, Dock.Top);
+        _partsBody.Children.Add(buttons);
+        _partsBody.Children.Add(Fresh(_partList));
+    }
+
+    private void FillLayers()
+    {
+        _filling = true;
+        _layerList.Items.Clear();
+        // Top layer first, like other editors.
+        for (var i = _session.Layers.Count - 1; i >= 0; i--)
+        {
+            var layer = _session.Layers[i];
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            var eye = new TextBlock { Text = layer.Visible ? "●" : "○", Width = 20, Foreground = Ui.Brush("#B9CDE4"), Cursor = Cursors.Hand,
+                ToolTip = L.T("Mostrar/ocultar", "Show/hide"), VerticalAlignment = VerticalAlignment.Center };
+            eye.PreviewMouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                PaintUp();
+                layer.Visible = !layer.Visible;
+                _session.Recompose(layer);
+                _session.Unsaved = _changedSinceAutosave = _redraw = true;
+                FillLayers();
+            };
+            row.Children.Add(eye);
+            var color = Color.FromRgb((byte)(layer.Color >> 16), (byte)(layer.Color >> 8), (byte)layer.Color);
+            row.Children.Add(new Border
+            {
+                Width = 28, Height = 28, CornerRadius = new CornerRadius(4), Background = Ui.Brush("#0E131B"),
+                Child = Ui.Shape(Ui.Icon(layer.Icon), new SolidColorBrush(color), 17), Margin = new Thickness(0, 0, 8, 0)
+            });
+            row.Children.Add(new TextBlock { Text = layer.Name, VerticalAlignment = VerticalAlignment.Center });
+            _layerList.Items.Add(row);
+        }
+        _layerList.SelectedIndex = _session.Layers.Count - 1 - _session.Active;
+        _layerName.Text = _session.ActiveLayer.Name;
+        _layerOpacity.Value = _session.ActiveLayer.Opacity;
+
+        _historyList.Items.Clear();
+        _historyList.Items.Add(L.T("Início", "Start"));
+        foreach (var label in _session.HistoryLabels) _historyList.Items.Add(label);
+        _historyList.SelectedIndex = _session.Position;
+        _historyList.ScrollIntoView(_historyList.SelectedItem);
+        _filling = false;
+    }
+
+    private void Rename()
+    {
+        var name = _layerName.Text.Trim();
+        if (_filling || name.Length == 0 || name == _session.ActiveLayer.Name) return;
+        _session.ActiveLayer.Name = name;
+        _session.Unsaved = _changedSinceAutosave = true;
+        FillLayers();
+    }
+
+    private void FillParts()
+    {
+        if (_renderer == null) return;
+        _filling = true;
+        _partList.Items.Clear();
+        foreach (var mesh in _renderer.Meshes.Where(m => m.Diffuse != null).OrderBy(m => m.Mesh.Name, StringComparer.OrdinalIgnoreCase))
+            _partList.Items.Add(new ListBoxItem { Content = mesh.Mesh.Name, Tag = mesh, ToolTip = mesh.Diffuse,
+                Foreground = Ui.Brush("#D5E6F7"), IsSelected = mesh == _selected });
+        _filling = false;
+    }
+
+    private void SelectPart(GpuMesh? mesh)
+    {
+        _selected = mesh;
+        _redraw = true;
+        _filling = true;
+        _partList.SelectedItem = _partList.Items.OfType<ListBoxItem>().FirstOrDefault(i => i.Tag == mesh);
+        if (_partList.SelectedItem != null) _partList.ScrollIntoView(_partList.SelectedItem);
+        _filling = false;
+        DrawOptions();
+    }
+
+    private void Change(Action<PaintSession> action)
+    {
+        PaintUp();
+        action(_session);
+        _changedSinceAutosave = _redraw = true;
+        FillLayers();
+    }
+
+    private void Undo() => Change(s => s.GoTo(s.Position - 1));
+    private void Redo() => Change(s => s.GoTo(s.Position + 1));
+
+    // Fills the isolated part's texture, or the body paint texture.
+    private void Fill()
+    {
+        if (_renderer == null) return;
+        var name = _isolate && _selected != null ? _selected.Diffuse : _renderer.Meshes
+            .Where(m => Paintable(m) && m.Material != null)
+            .GroupBy(m => m.Diffuse!, StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(g => g.Sum(m => (long)m.Mesh.Indices.Length
+                * (m.Material!.Shader.Contains("damage") || m.Material.Props.GetValueOrDefault("useDetail") > 0.5f ? 100 : 1)))
+            .Select(g => g.Key).FirstOrDefault();
+        if (name == null || DocumentFor(name) is not { } doc) return;
+        var data = new byte[doc.Width * doc.Height * 4];
+        for (var i = 0; i < data.Length; i += 4)
+        {
+            data[i] = _color.B; data[i + 1] = _color.G; data[i + 2] = _color.R; data[i + 3] = 255;
+        }
+        var layer = new Layer { Name = L.T("Cor base ", "Base colour ") + _hex.Text, Icon = Tool.Square, Color = Argb(_color) };
+        layer.Data[name] = data;
+        doc.Changed = true;
+        Change(s => s.AddLayer(layer, L.T("Preencher", "Fill")));
+    }
+
+    // ---------- textures ----------
+
+    private PaintDocument? DocumentFor(string name)
+    {
+        if (_session.Documents.TryGetValue(name, out var existing)) return existing;
+        var doc = CreateDocument(name, 0, 0);
+        if (doc != null) _session.Documents[name] = doc;
+        else if (_unsupported.Add(name))
+            MessageBox.Show(L.T($"A textura {name} está num formato que ainda não consigo pintar.",
+                $"Texture {name} uses a format that cannot be painted yet."), "PEGASU Studio");
+        return doc;
+    }
+
+    // Width 0 means: choose the painting resolution from the settings.
+    private PaintDocument? CreateDocument(string name, int width, int height)
+    {
+        if (_model == null || _unsupported.Contains(name)) return null;
+        var material = _model.Materials.FirstOrDefault(m => m.Textures.TryGetValue("txDiffuse", out var n)
+            && n.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (material == null) return null;
+
+        Pixels? Read(string texture)
+        {
+            var file = SkinFolder == null ? null : Path.Combine(SkinFolder, Path.GetFileName(texture));
+            if (file != null && File.Exists(file)) return Pixels.Decode(File.ReadAllBytes(file));
+            return _model.Textures.TryGetValue(texture, out var data) ? Pixels.Decode(data) : null;
+        }
+
+        var image = Read(name);
+        if (image == null) return null;
+        if (width == 0)
+        {
+            var scale = Math.Max(1.0, (double)Settings.Current.PaintSize / Math.Max(image.Width, image.Height));
+            width = (int)(image.Width * scale);
+            height = (int)(image.Height * scale);
+        }
+        var detail = material.Props.GetValueOrDefault("useDetail") > 0.5f && material.BlendMode != 1
+            && material.Textures.TryGetValue("txDetail", out var d) ? Read(d) : null;
+        return new PaintDocument(name, image.Resize(width, height), detail, material.Props.GetValueOrDefault("detailUVMultiplier", 1));
+    }
+
+    // ---------- skins and saving ----------
+
+    private void StartSession(PaintSession session)
+    {
+        _session = session;
+        _renderer?.SetSkin(SkinFolder);
+        _unsupported.Clear();
+        _changedSinceAutosave = false;
+        _redraw = true;
+        FillLayers();
+    }
+
+    private void ChangeSkin(string skin)
+    {
+        if (skin == _skin) return;
+        PaintUp();
+        if (HasUnsavedWork && MessageBox.Show(L.T("Descartar a pintura que não foi salva?", "Discard the unsaved painting?"),
+                "PEGASU Studio", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        _skin = skin;
+        StartSession(new PaintSession());
+        LoadUiFields();
+        _folderName.Text = "pegasu_" + skin;
+        DrawTopBar();
+        TitleChanged?.Invoke(TabTitle);
+    }
+
+    private void LoadUiFields()
+    {
+        _ui.Clear();
+        var file = SkinFolder == null ? "" : Path.Combine(SkinFolder, "ui_skin.json");
+        foreach (var key in SkinFiles.UiFields)
+        {
+            var value = Car.Field(file, key);
+            if (value == null && key == "priority" && File.Exists(file))
+                value = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(file), "\"priority\"\\s*:\\s*(\\d+)").Groups[1].Value;
+            _ui[key] = new TextBox { Text = value ?? "", Margin = new Thickness(0, 0, 0, 4) };
+        }
+        DrawSkinPanel();
+    }
+
+    private void DrawSkinPanel()
+    {
+        _skinBody.Children.Clear();
+        if (_ui.Count == 0) return;
+        var names = new[] { L.T("Nome da skin", "Skin name"), L.T("Piloto", "Driver"), L.T("País", "Country"),
+            L.T("Equipe", "Team"), L.T("Número", "Number"), L.T("Prioridade", "Priority") };
+        for (var i = 0; i < SkinFiles.UiFields.Length; i++)
+        {
+            _skinBody.Children.Add(Ui.Label(names[i]));
+            _skinBody.Children.Add(Fresh(_ui[SkinFiles.UiFields[i]]));
+        }
+        _skinBody.Children.Add(Ui.Label(L.T("Pasta da nova skin", "New skin folder")));
+        _skinBody.Children.Add(Fresh(_folderName));
+        var save = Ui.Button(L.T("Salvar como skin", "Save as skin"), SaveSkin, true);
+        save.Margin = new Thickness(0, 8, 0, 0);
+        _skinBody.Children.Add(save);
+    }
+
+    private Dictionary<string, string> UiValues() => _ui.ToDictionary(p => p.Key, p => p.Value.Text);
+
+    private void SaveSkin()
+    {
+        PaintUp();
+        var name = _folderName.Text.Trim();
+        try
+        {
+            Mouse.OverrideCursor = Cursors.Wait;
+            SkinFiles.Save(_folder, _skin, name, _session.Documents.Values, UiValues());
+            _session.Unsaved = false;
+            if (!_car.Skins.Contains(name, StringComparer.OrdinalIgnoreCase)) _car.Skins.Add(name);
+            Mouse.OverrideCursor = null;
+            MessageBox.Show(L.T($"Skin salva na pasta “{name}”. Ela já aparece no jogo.", $"Skin saved to “{name}”. It now shows up in the game."), "PEGASU Studio");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Mouse.OverrideCursor = null;
+            MessageBox.Show(ex.Message, L.T("Não foi possível salvar", "Could not save"));
+        }
+    }
+
+    private void WriteProject(string path) =>
+        ProjectFile.Save(path, _car.Id, _skin, _folderName.Text, UiValues(), _session);
+
+    private void SaveProject()
+    {
+        PaintUp();
+        var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "PEGASU (*.pegasu)|*.pegasu", FileName = _folderName.Text };
+        if (dialog.ShowDialog() != true) return;
+        try
+        {
+            WriteProject(dialog.FileName);
+            _session.Unsaved = false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { MessageBox.Show(ex.Message, "PEGASU Studio"); }
+    }
+
+    private void OpenProject()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "PEGASU (*.pegasu)|*.pegasu" };
+        if (dialog.ShowDialog() != true) return;
+        if (HasUnsavedWork && MessageBox.Show(L.T("Descartar a pintura que não foi salva?", "Discard the unsaved painting?"),
+                "PEGASU Studio", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        LoadProject(dialog.FileName);
+    }
+
+    private bool LoadProject(string path)
+    {
+        if (_model == null) return false;
+        PaintUp();
+        try
+        {
+            var peek = ProjectFile.Peek(path);
+            if (!peek.Car.Equals(_car.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                MessageBox.Show(L.T($"Este projeto foi feito para {peek.Car}.", $"This project was made for {peek.Car}."), "PEGASU Studio");
+                return false;
+            }
+            if (peek.Skin != null && _car.Skins.Contains(peek.Skin, StringComparer.OrdinalIgnoreCase)) _skin = peek.Skin;
+            var (meta, session) = ProjectFile.Load(path, CreateDocument);
+            StartSession(session);
+            LoadUiFields();
+            _folderName.Text = meta.Folder;
+            foreach (var (key, value) in meta.Ui)
+                if (_ui.TryGetValue(key, out var box)) box.Text = value;
+            DrawTopBar();
+            TitleChanged?.Invoke(TabTitle);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or System.Text.Json.JsonException or NullReferenceException)
+        {
+            MessageBox.Show(ex.Message, L.T("Não foi possível abrir o projeto", "Could not open the project"));
+            return false;
+        }
+    }
+
+    private void Autosave()
+    {
+        if (!_changedSinceAutosave || _painting) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(AutosavePath)!);
+            WriteProject(AutosavePath);
+            _changedSinceAutosave = false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    // A leftover autosave means the last session did not end normally.
+    private void OfferRecovery()
+    {
+        if (!File.Exists(AutosavePath)) return;
+        var answer = MessageBox.Show(L.T("Existe um trabalho não finalizado deste carro. Recuperar?",
+            "There is unfinished work for this car. Recover it?"), "PEGASU Studio", MessageBoxButton.YesNo);
+        if (answer == MessageBoxResult.Yes && LoadProject(AutosavePath)) _session.Unsaved = true;
+    }
+}

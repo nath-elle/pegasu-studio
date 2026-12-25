@@ -34,10 +34,10 @@ public static class SkinFiles
             foreach (var file in Directory.GetFiles(Path.Combine(skins, baseSkin)))
                 File.Copy(file, Path.Combine(target, Path.GetFileName(file)), true);
 
-        foreach (var doc in documents.Where(d => d.Dirty))
+        foreach (var doc in documents.Where(d => d.Changed))
         {
             var file = Path.Combine(target, Path.GetFileName(doc.TextureName));
-            var image = doc.Flatten();
+            var image = new Pixels(doc.Width, doc.Height, doc.Composed);
             var extension = Path.GetExtension(file).ToLowerInvariant();
             if (extension is ".png" or ".jpg" or ".jpeg")
             {
@@ -95,56 +95,77 @@ public static class SkinFiles
     }
 }
 
-/// <summary>.pegasu file: a zip with the layers of every edited texture.</summary>
+/// <summary>.pegasu file: a zip with the layers and the pixels they hold for each texture.</summary>
 public sealed class ProjectFile
 {
-    public sealed record LayerInfo(string Name, bool Visible, double Opacity);
-    public sealed record TextureInfo(string Name, int Width, int Height, List<LayerInfo> Layers);
-    public sealed record Meta(string Car, string? Skin, string Folder, Dictionary<string, string> Ui, List<TextureInfo> Textures);
+    public sealed record LayerInfo(string Name, bool Visible, double Opacity, Tool Icon, uint Color, List<string> Textures);
+    public sealed record TextureInfo(string Name, int Width, int Height, bool Changed);
+    public sealed record Meta(int Version, string Car, string? Skin, string Folder, Dictionary<string, string> Ui,
+        List<TextureInfo> Textures, List<LayerInfo> Layers);
 
-    public static void Save(string path, Meta meta, IReadOnlyList<PaintDocument> documents)
+    public static void Save(string path, string car, string? skin, string folder, Dictionary<string, string> ui, PaintSession session)
     {
+        var meta = new Meta(2, car, skin, folder, ui,
+            session.Documents.Values.Select(d => new TextureInfo(d.TextureName, d.Width, d.Height, d.Changed)).ToList(),
+            session.Layers.Select(l => new LayerInfo(l.Name, l.Visible, l.Opacity, l.Icon, l.Color, l.Data.Keys.ToList())).ToList());
         var temporary = path + ".tmp";
         using (var zip = new ZipArchive(File.Create(temporary), ZipArchiveMode.Create))
         {
             using (var s = zip.CreateEntry("project.json").Open()) JsonSerializer.Serialize(s, meta);
-            for (var t = 0; t < documents.Count; t++)
-            for (var l = 0; l < documents[t].Layers.Count; l++)
+            for (var l = 0; l < session.Layers.Count; l++)
             {
-                using var s = zip.CreateEntry($"{t}/{l}.bgra", CompressionLevel.Fastest).Open();
-                s.Write(documents[t].Layers[l].Data);
+                var names = meta.Layers[l].Textures;
+                for (var t = 0; t < names.Count; t++)
+                {
+                    using var s = zip.CreateEntry($"{l}/{t}.bgra", CompressionLevel.Fastest).Open();
+                    s.Write(session.Layers[l].Data[names[t]]);
+                }
             }
         }
         File.Move(temporary, path, true); // a crash never leaves a half-written project
     }
 
-    public static Meta Load(string path, Func<string, PaintDocument?> documentFor)
+    public static Meta Peek(string path)
+    {
+        using var zip = ZipFile.OpenRead(path);
+        using var s = zip.GetEntry("project.json")!.Open();
+        return JsonSerializer.Deserialize<Meta>(s)!;
+    }
+
+    public static (Meta, PaintSession) Load(string path, Func<string, int, int, PaintDocument?> create)
     {
         using var zip = ZipFile.OpenRead(path);
         Meta meta;
         using (var s = zip.GetEntry("project.json")!.Open()) meta = JsonSerializer.Deserialize<Meta>(s)!;
-        for (var t = 0; t < meta.Textures.Count; t++)
-        {
-            var info = meta.Textures[t];
-            var doc = documentFor(info.Name);
-            if (doc == null || doc.Width != info.Width || doc.Height != info.Height) continue;
-            var layers = new List<Layer>();
-            for (var l = 0; l < info.Layers.Count; l++)
+        if (meta.Version != 2)
+            throw new InvalidDataException(L.T("Este projeto é de uma versão antiga e não abre nesta.",
+                "This project is from an older version and cannot be opened by this one."));
+
+        var session = new PaintSession();
+        foreach (var t in meta.Textures)
+            if (create(t.Name, t.Width, t.Height) is { } doc)
             {
-                var layer = doc.NewLayer(info.Layers[l].Name);
-                layer.Visible = info.Layers[l].Visible;
-                layer.Opacity = info.Layers[l].Opacity;
-                using var s = zip.GetEntry($"{t}/{l}.bgra")!.Open();
-                s.ReadExactly(layer.Data);
-                layers.Add(layer);
+                doc.Changed = t.Changed;
+                session.Documents[t.Name] = doc;
             }
-            if (layers.Count == 0) continue;
-            doc.Layers.Clear();
-            doc.Layers.AddRange(layers);
-            doc.Active = layers.Count - 1;
-            doc.Dirty = true;
-            doc.Refresh();
+        session.Layers.Clear();
+        for (var l = 0; l < meta.Layers.Count; l++)
+        {
+            var info = meta.Layers[l];
+            var layer = new Layer { Name = info.Name, Visible = info.Visible, Opacity = info.Opacity, Icon = info.Icon, Color = info.Color };
+            for (var t = 0; t < info.Textures.Count; t++)
+            {
+                if (!session.Documents.TryGetValue(info.Textures[t], out var doc)) continue;
+                var data = new byte[doc.Width * doc.Height * 4];
+                using var s = zip.GetEntry($"{l}/{t}.bgra")!.Open();
+                s.ReadExactly(data);
+                layer.Data[doc.TextureName] = data;
+            }
+            session.Layers.Add(layer);
         }
-        return meta;
+        if (session.Layers.Count == 0) session.Layers.Add(new Layer { Name = "1" });
+        session.Active = session.Layers.Count - 1;
+        session.Recompose();
+        return (meta, session);
     }
 }

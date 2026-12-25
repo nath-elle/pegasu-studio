@@ -6,6 +6,16 @@ using System.Text.Json;
 namespace PegasuStudio;
 
 /// <summary>Saved next to the exe, so the app stays portable.</summary>
+/// <summary>Place of a floating panel. Negative X counts from the right edge.</summary>
+public sealed class PanelState
+{
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double Width { get; set; }
+    public double Height { get; set; }
+    public bool Open { get; set; } = true;
+}
+
 public sealed class Settings
 {
     public string? CarsFolder { get; set; }
@@ -13,6 +23,9 @@ public sealed class Settings
     public HashSet<string> Favorites { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     private static string FilePath => Path.Combine(AppContext.BaseDirectory, "pegasu-settings.json");
+    public Dictionary<string, PanelState> Panels { get; set; } = new();
+    public int PaintSize { get; set; } = 2048;
+
     public static Settings Current { get; } = Load();
 
     private static Settings Load()

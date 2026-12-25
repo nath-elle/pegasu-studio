@@ -1,0 +1,93 @@
+using System;
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Shapes;
+
+namespace PegasuStudio;
+
+/// <summary>Small building blocks of the editor interface.</summary>
+public static class Ui
+{
+    public static SolidColorBrush Brush(string color) => new((Color)ColorConverter.ConvertFromString(color));
+    public const string Accent = "#2F6FAE", Idle = "#222B39";
+
+    // Icons drawn for PEGASU on a 24x24 grid.
+    public static string Icon(Tool tool) => tool switch
+    {
+        Tool.Navigate => "M12,2 L12,22 M2,12 L22,12 M9,5 L12,2 L15,5 M9,19 L12,22 L15,19 M5,9 L2,12 L5,15 M19,9 L22,12 L19,15",
+        Tool.Brush => "M20,3 L9,14 M7,14 C3,14 4,19 2,21 C7,22 11,20 10,17 C10,15 9,14 7,14 Z",
+        Tool.Eraser => "M3,16 L13,5 L21,12 L13,21 L8,21 Z M8,11 L16,18 M13,21 L22,21",
+        Tool.Picker => "M14,4 L20,10 M17,7 L7,17 L3,21 L4,16 L14,6 M15,3 C19,0 24,5 21,9",
+        Tool.Rectangle => "M2,6 L22,6 L22,18 L2,18 Z",
+        Tool.Square => "M4,4 L20,4 L20,20 L4,20 Z",
+        Tool.Triangle => "M12,3 L22,20 L2,20 Z",
+        _ => "M12,3 A9,9 0 1 1 11.99,3 Z"
+    };
+
+    public static Path Shape(string data, Brush stroke, double size = 18) => new()
+    {
+        Data = Geometry.Parse(data),
+        Stroke = stroke,
+        StrokeThickness = 1.7,
+        StrokeLineJoin = PenLineJoin.Round,
+        Stretch = Stretch.Uniform,
+        Width = size,
+        Height = size
+    };
+
+    public static Button Button(object content, Action click, bool selected = false, string? tip = null)
+    {
+        var button = new Button
+        {
+            Content = content,
+            Background = Brush(selected ? Accent : Idle),
+            Padding = new Thickness(9, 5, 9, 5),
+            Margin = new Thickness(0, 0, 4, 4),
+            Focusable = false,
+            ToolTip = tip
+        };
+        button.Click += (_, _) => click();
+        return button;
+    }
+
+    public static TextBlock Label(string text, string color = "#8FA7C0") =>
+        new() { Text = text, Foreground = Brush(color), FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+
+    public static Slider Slider(double min, double max, double value, Action<double> changed, double width = double.NaN)
+    {
+        var slider = new Slider { Minimum = min, Maximum = max, Value = value, Width = width, Focusable = false, VerticalAlignment = VerticalAlignment.Center, IsMoveToPointEnabled = true };
+        slider.ValueChanged += (_, e) => changed(e.NewValue);
+        return slider;
+    }
+
+    /// <summary>A button that opens a list of choices.</summary>
+    public static Button Menu(string title, Func<IEnumerable<(string Text, bool Checked, Action Run)>> items)
+    {
+        Button button = null!;
+        button = Button(title, () =>
+        {
+            var list = new StackPanel { MinWidth = 210 };
+            var popup = new Popup { PlacementTarget = button, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true };
+            foreach (var (text, on, run) in items())
+            {
+                var item = Button((on ? "✓  " : "     ") + text, () => { popup.IsOpen = false; run(); });
+                item.HorizontalContentAlignment = HorizontalAlignment.Left;
+                item.Margin = new Thickness(0, 0, 0, 2);
+                list.Children.Add(item);
+            }
+            popup.Child = new Border
+            {
+                Background = Brush("#171D27"), BorderBrush = Brush("#2C3A4D"), BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(6),
+                Child = new ScrollViewer { Content = list, MaxHeight = 460, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
+            };
+            popup.IsOpen = true;
+        });
+        button.Background = Brushes.Transparent;
+        button.Margin = new Thickness(0);
+        return button;
+    }
+}

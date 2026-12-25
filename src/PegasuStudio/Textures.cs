@@ -174,6 +174,32 @@ public sealed record Pixels(int Width, int Height, byte[] Data)
         return new Pixels(Width, Height, o);
     }
 
+    /// <summary>Bilinear resize, used to paint in more detail than the original texture.</summary>
+    public Pixels Resize(int width, int height)
+    {
+        if (width == Width && height == Height) return this;
+        var o = new byte[width * height * 4];
+        System.Threading.Tasks.Parallel.For(0, height, y =>
+        {
+            var fy = Math.Clamp((y + 0.5f) * Height / height - 0.5f, 0, Height - 1);
+            int y0 = (int)fy, y1 = Math.Min(y0 + 1, Height - 1);
+            var ty = fy - y0;
+            for (var x = 0; x < width; x++)
+            {
+                var fx = Math.Clamp((x + 0.5f) * Width / width - 0.5f, 0, Width - 1);
+                int x0 = (int)fx, x1 = Math.Min(x0 + 1, Width - 1);
+                var tx = fx - x0;
+                for (var k = 0; k < 4; k++)
+                {
+                    var top = Data[(y0 * Width + x0) * 4 + k] * (1 - tx) + Data[(y0 * Width + x1) * 4 + k] * tx;
+                    var bottom = Data[(y1 * Width + x0) * 4 + k] * (1 - tx) + Data[(y1 * Width + x1) * 4 + k] * tx;
+                    o[(y * width + x) * 4 + k] = (byte)(top * (1 - ty) + bottom * ty + 0.5f);
+                }
+            }
+        });
+        return new Pixels(width, height, o);
+    }
+
     /// <summary>Format name for the part inspector.</summary>
     public static string Describe(byte[] f)
     {

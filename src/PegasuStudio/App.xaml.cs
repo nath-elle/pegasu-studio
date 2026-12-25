@@ -1,3 +1,36 @@
+using System;
+using System.IO;
+using System.Windows;
+
 namespace PegasuStudio;
 
-public partial class App : System.Windows.Application { }
+public partial class App : System.Windows.Application
+{
+    private static bool _reporting;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        DispatcherUnhandledException += (_, args) =>
+        {
+            Log(args.Exception);
+            args.Handled = true;
+            if (_reporting) return;
+            _reporting = true;
+            MessageBox.Show(L.T("Algo deu errado. O erro foi anotado em pegasu-crash.log, ao lado do programa.\n\n",
+                "Something went wrong. The error was written to pegasu-crash.log, next to the program.\n\n") + args.Exception.Message, "PEGASU Studio");
+            _reporting = false;
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => Log(args.ExceptionObject as Exception);
+    }
+
+    public static void Log(Exception? error)
+    {
+        try
+        {
+            File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "pegasu-crash.log"),
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} v{typeof(App).Assembly.GetName().Version}\n{error}\n\n");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+}
