@@ -14,18 +14,20 @@ public partial class CarView
 {
     private Tool _tool = Tool.Brush;
     private bool _isolate, _painting, _shapeLayer = true;
-    private GpuMesh? _selected;
+    private readonly HashSet<GpuMesh> _chosen = new();
+    private readonly List<Point> _trail = new();
+    private Point _before;
     private BrushPreview _preview;
     private Vector3? _lastPoint;
     private Point _lastPaint;
     private float _aspect = 1, _angle;
-    private double _size = 0.12, _hardness = 0.85, _opacity = 1;
+    private double _size = 0.12, _hardness = 1, _opacity = 1;
     private readonly HashSet<string> _unsupported = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly record struct Hit(GpuMesh Mesh, Vector3 Point, Vector3 Normal, Vector2 Uv);
 
     private bool Paintable(GpuMesh m) => m.Diffuse != null && m.Kind != 2 && !m.Tiled;
-    private bool IsTarget(GpuMesh m) => _isolate ? m == _selected : Paintable(m);
+    private bool IsTarget(GpuMesh m) => _isolate ? _chosen.Contains(m) : Paintable(m);
 
     // Nearest triangle under the mouse.
     private Hit? Raycast(Point at, Func<GpuMesh, bool> filter)
@@ -56,7 +58,16 @@ public partial class CarView
             if (exit < MathF.Max(enter, 0) || enter > best) continue;
 
             var mesh = gpu.Mesh;
-            for (var i = 0; i + 2 < mesh.Indices.Length; i += 3)
+            foreach (var chunk in gpu.Chunks)
+            {
+            var c1 = (chunk.Min - origin) * reciprocal;
+            var c2 = (chunk.Max - origin) * reciprocal;
+            var cn = Vector3.Min(c1, c2);
+            var cf = Vector3.Max(c1, c2);
+            var from = MathF.Max(cn.X, MathF.Max(cn.Y, cn.Z));
+            var to = MathF.Min(cf.X, MathF.Min(cf.Y, cf.Z));
+            if (to < MathF.Max(from, 0) || from > best) continue;
+            for (var i = chunk.Start; i < chunk.End; i += 3)
             {
                 int a = mesh.Indices[i], b = mesh.Indices[i + 1], c = mesh.Indices[i + 2];
                 var e1 = mesh.Positions[b] - mesh.Positions[a];
@@ -77,6 +88,7 @@ public partial class CarView
                 hit = new Hit(gpu, origin + direction * t,
                     Vector3.Normalize(mesh.Normals[a] * w + mesh.Normals[b] * u + mesh.Normals[c] * v),
                     mesh.Uvs[a] * w + mesh.Uvs[b] * u + mesh.Uvs[c] * v);
+            }
             }
         }
         return hit;
@@ -106,13 +118,12 @@ public partial class CarView
         return new Stamp(hit.Point, normal, right, up, shape, width, half);
     }
 
-    // The textures a stamp would reach, with the parts that use each one.
-    private IEnumerable<(PaintDocument, List<GpuMesh>)> Targets(Stamp stamp, Vector3 from)
+    // The textures a run of segments would reach, with the parts that use each one.
+    private IEnumerable<(PaintDocument, List<GpuMesh>)> Targets(IReadOnlyList<Segment> segments)
     {
         if (_renderer == null) yield break;
-        var reach = new Vector3(MathF.Sqrt(stamp.HalfWidth * stamp.HalfWidth + stamp.HalfHeight * stamp.HalfHeight));
-        var low = Vector3.Min(from, stamp.Center) - reach;
-        var high = Vector3.Max(from, stamp.Center) + reach;
+        var low = segments.Aggregate(new Vector3(float.MaxValue), (v, s) => Vector3.Min(v, s.Low));
+        var high = segments.Aggregate(new Vector3(float.MinValue), (v, s) => Vector3.Max(v, s.High));
         var groups = _renderer.Meshes.Where(m => IsTarget(m) && m.Diffuse != null
                 && m.Max.X >= low.X && m.Min.X <= high.X && m.Max.Y >= low.Y && m.Min.Y <= high.Y
                 && m.Max.Z >= low.Z && m.Min.Z <= high.Z)
@@ -120,7 +131,8 @@ public partial class CarView
         foreach (var group in groups)
         {
             var meshes = group.ToList();
-            if (!_session.Documents.ContainsKey(group.Key) && !meshes.Any(m => Near(m.Mesh, low, high, stamp))) continue;
+            if (!_session.Documents.ContainsKey(group.Key)
+                && !meshes.Any(m => segments.Any(s => Near(m.Mesh, s.Low, s.High, s.Stamp)))) continue;
             if (DocumentFor(group.Key) is { } doc) yield return (doc, meshes);
         }
     }
@@ -140,10 +152,11 @@ public partial class CarView
         return false;
     }
 
-    private void Apply(in Stamp stamp, Vector3 from)
+    private void Apply(IReadOnlyList<Segment> segments)
     {
-        foreach (var (doc, meshes) in Targets(stamp, from).ToList())
-            _session.Paint(doc, meshes, stamp, from, _color, (float)_opacity,
+        if (segments.Count == 0) return;
+        foreach (var (doc, meshes) in Targets(segments).ToList())
+            _session.Paint(doc, meshes, segments, _color, (float)_opacity,
                 _tool is Tool.Brush or Tool.Eraser ? (float)_hardness : 1, _tool == Tool.Eraser);
         _redraw = true;
     }
@@ -157,10 +170,10 @@ public partial class CarView
                 SetColor(source.Sample(picked.Uv), true);
             return true;
         }
-        // Isolating with nothing chosen: the first click chooses the part.
-        if (_isolate && _selected == null)
+        // Painting chosen parts with none chosen yet: the first click chooses one.
+        if (_isolate && _chosen.Count == 0)
         {
-            if (Raycast(at, m => m.Diffuse != null) is { } part) SelectPart(part.Mesh);
+            if (Raycast(at, m => m.Diffuse != null) is { } part) TogglePart(part.Mesh);
             return true;
         }
         if (Raycast(at, IsTarget) is not { } hit) return false;
@@ -172,8 +185,10 @@ public partial class CarView
             _session.Begin();
             _painting = true;
             _lastPoint = stamp.Center;
-            _lastPaint = at;
-            Apply(stamp, stamp.Center);
+            _lastPaint = _before = at;
+            _trail.Clear();
+            _preview.Active = false; // the outline would hide the edge of the stroke
+            Apply(new[] { new Segment(stamp.Center, stamp) });
         }
         else
         {
@@ -181,7 +196,7 @@ public partial class CarView
                 ? new Layer { Name = $"{ToolName(_tool)} {_session.Layers.Count}", Icon = _tool, Color = Argb(_color) }
                 : null;
             _session.Begin(layer);
-            Apply(stamp, stamp.Center);
+            Apply(new[] { new Segment(stamp.Center, stamp) });
             _session.End(ToolName(_tool));
             _changedSinceAutosave = true;
             _preview.Active = false;
@@ -190,26 +205,48 @@ public partial class CarView
         return true;
     }
 
+    // Mouse positions are only collected here; they are painted once per frame.
     private void PaintMove(Point at)
     {
-        // Follows the surface between two mouse positions.
-        var steps = Math.Clamp((int)((at - _lastPaint).Length / 10), 1, 24);
-        for (var i = 1; i <= steps; i++)
+        _trail.Add(at);
+    }
+
+    private void FlushStroke()
+    {
+        if (!_painting || _trail.Count == 0) return;
+        var segments = new List<Segment>();
+        var pixelsPerMetre = Stage.ActualWidth / 2 / Math.Tan(_fov * Math.PI / 360) / Math.Max(0.2, _distance);
+        var spacing = Math.Max(3, _size / 2 * pixelsPerMetre * 0.5);
+        foreach (var next in _trail)
         {
-            var point = _lastPaint + (at - _lastPaint) * i / steps;
-            if (Raycast(point, IsTarget) is not { } hit) { _lastPoint = null; continue; }
-            var stamp = StampAt(hit);
-            var from = _lastPoint is { } last && Vector3.Distance(last, stamp.Center) < 0.5f ? last : stamp.Center;
-            Apply(stamp, from);
-            _lastPoint = stamp.Center;
+            var from = _lastPaint;
+            var steps = Math.Clamp((int)Math.Ceiling((next - from).Length / spacing), 1, 400);
+            // A curve through the mouse positions, so fast strokes stay round.
+            var a = new Vector2((float)_before.X, (float)_before.Y);
+            var b = new Vector2((float)from.X, (float)from.Y);
+            var c = new Vector2((float)next.X, (float)next.Y);
+            var d = c + (c - b);
+            for (var i = 1; i <= steps; i++)
+            {
+                var t = (float)i / steps;
+                var p = 0.5f * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * (t * t) + (3 * b - a - 3 * c + d) * (t * t * t));
+                if (Raycast(new Point(p.X, p.Y), IsTarget) is not { } hit) { _lastPoint = null; continue; }
+                var stamp = StampAt(hit);
+                var start = _lastPoint is { } last && Vector3.Distance(last, stamp.Center) < 0.5f ? last : stamp.Center;
+                segments.Add(new Segment(start, stamp));
+                _lastPoint = stamp.Center;
+            }
+            _before = from;
+            _lastPaint = next;
         }
-        _lastPaint = at;
-        Hover(at);
+        _trail.Clear();
+        Apply(segments);
     }
 
     private void PaintUp()
     {
         if (!_painting) return;
+        FlushStroke();
         _painting = false;
         _lastPoint = null;
         _session.End(ToolName(_tool));
@@ -220,7 +257,7 @@ public partial class CarView
     // Shows where the brush or shape will land.
     private void Hover(Point at)
     {
-        var show = _tool is not (Tool.Navigate or Tool.Picker) && (!_isolate || _selected != null);
+        var show = _tool is not (Tool.Navigate or Tool.Picker) && (!_isolate || _chosen.Count > 0);
         if (show && Raycast(at, IsTarget) is { } hit)
             _preview = new BrushPreview
             {
@@ -239,35 +276,35 @@ public partial class CarView
         _redraw = true;
     }
 
+    // Left button paints or chooses; right and middle buttons move the camera.
     private void DragStart(object sender, MouseButtonEventArgs e)
     {
-        _last = _down = e.GetPosition(Stage);
+        var at = e.GetPosition(Stage);
         Stage.Focus();
-        if (e.ChangedButton == MouseButton.Left && PaintDown(_last))
+        if (_painting) return;
+        if (e.ChangedButton == MouseButton.Left)
         {
-            if (_painting) Stage.CaptureMouse();
+            if (PaintDown(at))
+            {
+                if (_painting) Stage.CaptureMouse();
+            }
+            else if (e.ClickCount == 2 && Raycast(at, _ => true) == null) Recentre();
+            else if (_tool == Tool.Navigate && Raycast(at, m => m.Diffuse != null) is { } part)
+            {
+                if (!_isolate) SetIsolate(true);
+                TogglePart(part.Mesh);
+            }
             return;
         }
-        if (e.ChangedButton == MouseButton.Left && e.ClickCount == 2 && Raycast(_last, _ => true) == null)
-        {
-            Recentre();
-            return;
-        }
+        _last = at;
         Stage.CaptureMouse();
     }
 
     private void DragEnd(object sender, MouseButtonEventArgs e)
     {
-        if (_painting)
-        {
-            PaintUp();
-            Stage.ReleaseMouseCapture();
-            return;
-        }
-        var click = _tool == Tool.Navigate && Stage.IsMouseCaptured && e.ChangedButton == MouseButton.Left
-            && (e.GetPosition(Stage) - _down).Length < 4;
+        if (_painting && e.ChangedButton != MouseButton.Left) return;
+        PaintUp();
         Stage.ReleaseMouseCapture();
-        if (click) SelectPart(Raycast(e.GetPosition(Stage), _ => true)?.Mesh);
     }
 
     private void Drag(object sender, MouseEventArgs e)
@@ -285,7 +322,7 @@ public partial class CarView
             _target += (up * (float)delta.Y - right * (float)delta.X) * (_distance * 0.0012f);
             _free = true;
         }
-        else if (e.LeftButton == MouseButtonState.Pressed || e.RightButton == MouseButtonState.Pressed)
+        else if (e.RightButton == MouseButtonState.Pressed)
         {
             var position = Eye;
             var look = _free && _firstPerson;
@@ -328,7 +365,7 @@ public partial class CarView
             else if (e.Key == Key.B) SetTool(Tool.Brush);
             else if (e.Key == Key.X) SetTool(Tool.Eraser);
             else if (e.Key == Key.I) SetTool(Tool.Picker);
-            else if (e.Key == Key.M) SetTool(Tool.Navigate);
+            else if (e.Key == Key.P) SetTool(Tool.Navigate);
             else if (e.Key == Key.OemOpenBrackets) SetSize(_size * 0.87);
             else if (e.Key == Key.Oem6) SetSize(_size * 1.15);
             else return;

@@ -148,6 +148,7 @@ public partial class CarView : UserControl
         if (now == _lastFrame) return;
         _lastFrame = now;
         if (_moving) Walk();
+        FlushStroke();
 
         if (_redraw && _renderer != null)
         {
@@ -155,7 +156,8 @@ public partial class CarView : UserControl
             try
             {
                 foreach (var doc in _session.Documents.Values) _renderer.Update(doc);
-                _renderer.Render(ViewProjection(), Eye, _bare, _selected, _isolate, _preview, IsTarget);
+                _renderer.Render(ViewProjection(), Eye, _bare, _chosen, _isolate && _chosen.Count > 0 && _tool != Tool.Navigate,
+                    _tool == Tool.Navigate, _preview, IsTarget);
                 _frames++;
             }
             catch (Exception ex)

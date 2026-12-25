@@ -20,12 +20,34 @@ public static class Ui
     }
 
     public static SolidColorBrush Brush(string color) => new((Color)ColorConverter.ConvertFromString(color));
-    public const string Accent = "#2F6FAE", Idle = "#222B39";
+    public const string Accent = "#2F6FAE", Idle = "#1F2836";
+
+    /// <summary>A boxed section of the options bar.</summary>
+    public static Border Group(string title, params UIElement[] content)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, MinHeight = 28 };
+        if (title.Length > 0)
+        {
+            var label = Label(title, content.Length == 0 ? "#EAF4FF" : "#7F96AF");
+            label.Margin = new Thickness(0, 0, content.Length == 0 ? 0 : 8, 0);
+            row.Children.Add(label);
+        }
+        foreach (var element in content)
+        {
+            if (element is Button button) button.Margin = new Thickness(0, 0, 3, 0);
+            row.Children.Add(element);
+        }
+        return new Border
+        {
+            Child = row, Background = Brush("#141B26"), BorderBrush = Brush("#16FFFFFF"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 2, 6, 2), Margin = new Thickness(0, 2, 6, 2)
+        };
+    }
 
     // Icons drawn for PEGASU on a 24x24 grid.
     public static string Icon(Tool tool) => tool switch
     {
-        Tool.Navigate => "M12,2 L12,22 M2,12 L22,12 M9,5 L12,2 L15,5 M9,19 L12,22 L15,19 M5,9 L2,12 L5,15 M19,9 L22,12 L19,15",
+        Tool.Navigate => "M5,2 L5,18 L9,14 L12,21 L15,20 L12,13 L18,13 Z",
         Tool.Brush => "M20,3 L9,14 M7,14 C3,14 4,19 2,21 C7,22 11,20 10,17 C10,15 9,14 7,14 Z",
         Tool.Eraser => "M3,16 L13,5 L21,12 L13,21 L8,21 Z M8,11 L16,18 M13,21 L22,21",
         Tool.Picker => "M14,4 L20,10 M17,7 L7,17 L3,21 L4,16 L14,6 M15,3 C19,0 24,5 21,9",

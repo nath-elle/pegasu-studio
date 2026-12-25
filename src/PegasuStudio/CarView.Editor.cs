@@ -67,13 +67,6 @@ public partial class CarView
         {
             if (!_filling && _historyList.SelectedIndex >= 0) Change(s => s.GoTo(_historyList.SelectedIndex));
         };
-        _partList.SelectionChanged += (_, _) =>
-        {
-            if (_filling || _partList.SelectedItem is not ListBoxItem { Tag: GpuMesh mesh }) return;
-            _isolate = true;
-            SelectPart(mesh);
-            DrawOptions();
-        };
         Stage.LostMouseCapture += (_, _) => PaintUp();
         PreviewKeyDown += Shortcut;
         _autosave.Tick += (_, _) => Autosave();
@@ -114,15 +107,15 @@ public partial class CarView
 
     private static PanelState Default(string id) => id switch
     {
-        "color" => new PanelState { X = -252, Y = 8, Width = 244, Height = 390 },
-        "layers" => new PanelState { X = -252, Y = 406, Width = 244, Height = 300 },
+        "color" => new PanelState { X = -252, Y = 8, Width = 230, Height = 350 },
+        "layers" => new PanelState { X = -252, Y = 372, Width = 244, Height = 300 },
         "shapes" => new PanelState { X = 250, Y = -108, Width = 310, Height = 100 },
         "parts" => new PanelState { X = 8, Y = 8, Width = 220, Height = 260, Open = false },
         "history" => new PanelState { X = 8, Y = 280, Width = 220, Height = 260, Open = false },
         _ => new PanelState { X = -512, Y = 8, Width = 250, Height = 520, Open = false }
     };
 
-    private readonly StackPanel _colorBody = new();
+    private readonly StackPanel _colorBody = new() { Width = 206 };
     private readonly DockPanel _layersBody = new();
     private readonly WrapPanel _shapesBody = new();
     private readonly DockPanel _partsBody = new();
@@ -135,10 +128,11 @@ public partial class CarView
         {
             UIElement content = id switch
             {
-                "color" => _colorBody, "layers" => _layersBody, "shapes" => _shapesBody,
+                "color" => new Viewbox { Child = _colorBody }, "layers" => _layersBody, "shapes" => _shapesBody,
                 "parts" => _partsBody, "history" => _historyBody, _ => _skinBody
             };
-            _panels[id] = new FloatPanel(Panels, id, Default(id), content, id is "color" or "skin" or "shapes");
+            _panels[id] = new FloatPanel(Panels, id, Default(id), content,
+                id is "color" or "shapes" ? PanelFit.Content : id == "skin" ? PanelFit.Scroll : PanelFit.Fill);
         }
     }
 
@@ -164,13 +158,14 @@ public partial class CarView
     {
         TopBar.Children.Clear();
         var save = Ui.Button(L.T("Salvar skin", "Save skin"), () => _panels["skin"].SetOpen(true), true);
-        save.Margin = new Thickness(8, 0, 0, 4);
+        save.Margin = new Thickness(8, 0, 0, 0);
         DockPanel.SetDock(save, Dock.Right);
         TopBar.Children.Add(save);
 
         var skins = Ui.Menu($"Skin: {_skin ?? "-"}  ▾", () => _car.Skins.Select(s =>
             (s, string.Equals(s, _skin, StringComparison.OrdinalIgnoreCase), (Action)(() => ChangeSkin(s)))));
         skins.Background = Ui.Brush(Ui.Idle);
+        skins.Padding = new Thickness(10, 4, 10, 4);
         DockPanel.SetDock(skins, Dock.Right);
         TopBar.Children.Add(skins);
 
@@ -213,7 +208,8 @@ public partial class CarView
         Panels.Children.Clear();
         _panels.Clear();
         Settings.Current.Panels.Clear();
-        foreach (var body in new Panel[] { _colorBody, _layersBody, _shapesBody, _partsBody, _historyBody, _skinBody })
+        Detach(_colorBody);
+        foreach (var body in new Panel[] { _layersBody, _shapesBody, _partsBody, _historyBody, _skinBody })
             Detach(body);
         BuildPanels();
         ApplyLanguage();
@@ -224,11 +220,12 @@ public partial class CarView
     {
         if (element.Parent is ContentControl c) c.Content = null;
         else if (element.Parent is Decorator d) d.Child = null;
+        else if (element.Parent is Viewbox v) v.Child = null;
     }
 
     private void ShowHelp() => MessageBox.Show(L.T(
-        "Girar: botão direito (ou esquerdo fora do carro)\nMover: botão do meio\nVoar: W A S D Q E (Shift rápido, Ctrl devagar)\nRecentrar: R ou duplo clique no vazio\n1ª/3ª pessoa: V\n\nPincel: B   Borracha: X   Conta-gotas: I   Mover: M\nTamanho: Ctrl+scroll ou [ ]\nLargura da forma: Shift+scroll\nGirar a forma: Alt+scroll\nZoom (FOV): Ctrl+scroll com a ferramenta Mover\nDesfazer / refazer: Ctrl+Z / Ctrl+Y",
-        "Rotate: right button (or left outside the car)\nPan: middle button\nFly: W A S D Q E (Shift fast, Ctrl slow)\nRecentre: R or double click on empty space\n1st/3rd person: V\n\nBrush: B   Eraser: X   Picker: I   Move: M\nSize: Ctrl+scroll or [ ]\nShape width: Shift+scroll\nRotate shape: Alt+scroll\nZoom (FOV): Ctrl+scroll with the Move tool\nUndo / redo: Ctrl+Z / Ctrl+Y"), "PEGASU Studio");
+        "Pintar / escolher peça: botão esquerdo\nGirar: botão direito\nArrastar a câmera: botão do meio\nVoar: W A S D Q E (Shift rápido, Ctrl devagar)\nRecentrar: R ou duplo clique no vazio\n1ª/3ª pessoa: V\n\nPincel: B   Borracha: X   Conta-gotas: I   Selecionar peça: P\nTamanho: Ctrl+scroll ou [ ]\nLargura da forma: Shift+scroll\nGirar a forma: Alt+scroll\nZoom (FOV): Ctrl+scroll com a ferramenta Selecionar peça\nDesfazer / refazer: Ctrl+Z / Ctrl+Y",
+        "Paint / choose part: left button\nRotate: right button\nPan: middle button\nFly: W A S D Q E (Shift fast, Ctrl slow)\nRecentre: R or double click on empty space\n1st/3rd person: V\n\nBrush: B   Eraser: X   Picker: I   Select part: P\nSize: Ctrl+scroll or [ ]\nShape width: Shift+scroll\nRotate shape: Alt+scroll\nZoom (FOV): Ctrl+scroll with the Select part tool\nUndo / redo: Ctrl+Z / Ctrl+Y"), "PEGASU Studio");
 
     private void ToggleCamera()
     {
@@ -238,7 +235,7 @@ public partial class CarView
 
     private string ToolName(Tool tool) => tool switch
     {
-        Tool.Navigate => L.T("Mover", "Move"),
+        Tool.Navigate => L.T("Selecionar peça", "Select part"),
         Tool.Brush => L.T("Pincel", "Brush"),
         Tool.Eraser => L.T("Borracha", "Eraser"),
         Tool.Picker => L.T("Conta-gotas", "Picker"),
@@ -296,52 +293,61 @@ public partial class CarView
         Options.Children.Clear();
         _sizeSlider = null;
         _sizeText = null;
-        void Add(UIElement element) => Options.Children.Add(element);
-        void Text(string text) => Add(new Border { Child = Ui.Label(text), Margin = new Thickness(8, 0, 6, 4) });
-        Add(new Border { Child = Ui.Label(ToolName(_tool).ToUpperInvariant(), "#EAF4FF"), Margin = new Thickness(0, 0, 10, 4) });
+        Options.Children.Add(Ui.Group(ToolName(_tool).ToUpperInvariant()));
 
         if (_tool is not (Tool.Navigate or Tool.Picker))
         {
-            Text(L.T("Tamanho", "Size"));
             // Logarithmic: fine control from 1 mm to 2 m.
             _sizeSlider = Ui.Slider(0, 1, Math.Log(_size / 0.001) / Math.Log(2000), t => SetSize(0.001 * Math.Pow(2000, t), false), 130);
-            Add(_sizeSlider);
             _sizeText = Ui.Label(SizeText(), "#EAF4FF");
-            _sizeText.Width = 52;
-            Add(new Border { Child = _sizeText, Margin = new Thickness(6, 0, 0, 4) });
+            _sizeText.Width = 54;
+            _sizeText.Margin = new Thickness(8, 0, 0, 0);
+            Options.Children.Add(Ui.Group(L.T("Tamanho", "Size"), _sizeSlider, _sizeText));
             if (_tool is Tool.Brush or Tool.Eraser)
-            {
-                Text(L.T("Dureza", "Hardness"));
-                Add(Ui.Slider(0, 1, _hardness, v => _hardness = v, 80));
-            }
-            Text(L.T("Opacidade", "Opacity"));
-            Add(Ui.Slider(0.02, 1, _opacity, v => _opacity = v, 80));
+                Options.Children.Add(Ui.Group(L.T("Dureza", "Hardness"), Ui.Slider(0, 1, _hardness, v => _hardness = v, 80)));
+            Options.Children.Add(Ui.Group(L.T("Opacidade", "Opacity"), Ui.Slider(0.02, 1, _opacity, v => _opacity = v, 80)));
             if (_tool >= Tool.Rectangle)
-                Add(Ui.Button(L.T("Cada forma em nova camada", "New layer per shape"), () => { _shapeLayer = !_shapeLayer; DrawOptions(); }, _shapeLayer));
-
-            Text(L.T("Pintar", "Paint"));
-            Add(Ui.Button(L.T("Todas as peças", "All parts"), () => SetIsolate(false), !_isolate));
-            Add(Ui.Button(L.T("Só uma peça", "One part"), () => SetIsolate(true), _isolate));
-            if (_isolate && _selected == null) Text(L.T("clique na peça", "click the part"));
-
-            Add(Ui.Menu(L.T($"Resolução {Settings.Current.PaintSize} ▾", $"Resolution {Settings.Current.PaintSize} ▾"), () =>
-                new[] { 1024, 2048, 4096 }.Select(size => (
-                    size == 4096 ? L.T("4096 (pesado)", "4096 (heavy)") : size.ToString(),
-                    Settings.Current.PaintSize == size,
-                    (Action)(() =>
-                    {
-                        Settings.Current.PaintSize = size;
-                        Settings.Current.Save();
-                        DrawOptions();
-                        MessageBox.Show(L.T("Vale para texturas que você ainda não pintou nesta aba.",
-                            "Applies to textures you have not painted in this tab yet."), "PEGASU Studio");
-                    })))));
+                Options.Children.Add(Ui.Group("", Ui.Button(L.T("Cada forma em nova camada", "New layer per shape"),
+                    () => { _shapeLayer = !_shapeLayer; DrawOptions(); }, _shapeLayer)));
         }
-        else if (_tool == Tool.Navigate)
+        if (_tool != Tool.Picker)
         {
-            Add(Ui.Button(_firstPerson ? L.T("Câmera: 1ª pessoa (V)", "Camera: 1st person (V)") : L.T("Câmera: 3ª pessoa (V)", "Camera: 3rd person (V)"), ToggleCamera));
-            Add(Ui.Button(L.T("Recentrar (R)", "Recentre (R)"), () => { _fov = 35; Recentre(); }));
+            var parts = new List<UIElement>
+            {
+                Ui.Button(L.T("Todas", "All"), () => SetIsolate(false), !_isolate),
+                Ui.Button(L.T("Escolhidas", "Chosen") + (_chosen.Count > 0 ? $" ({_chosen.Count})" : ""), () => SetIsolate(true), _isolate)
+            };
+            if (_chosen.Count > 0) parts.Add(Ui.Button(L.T("Limpar", "Clear"), ClearParts));
+            else if (_isolate) parts.Add(Ui.Label(L.T("  clique numa peça", "  click a part")));
+            Options.Children.Add(Ui.Group(L.T("Peças", "Parts"), parts.ToArray()));
         }
+        if (_tool == Tool.Navigate) return;
+
+        Options.Children.Add(Ui.Group("", Ui.Menu(L.T($"Textura {Settings.Current.PaintSize} px  ▾", $"Texture {Settings.Current.PaintSize} px  ▾"), () =>
+            new[] { 1024, 2048, 4096, 8192 }.Select(size => (
+                size + size switch
+                {
+                    1024 => L.T("   (leve)", "   (light)"),
+                    2048 => L.T("   (padrão)", "   (default)"),
+                    4096 => L.T("   (pesado)", "   (heavy)"),
+                    _ => L.T("   (muito pesado)", "   (very heavy)")
+                },
+                Settings.Current.PaintSize == size,
+                (Action)(() => SetResolution(size)))))));
+    }
+
+    private void SetResolution(int size)
+    {
+        if (size == 8192 && MessageBox.Show(L.T("Em 8192 cada textura pintada passa de 750 MB de RAM e a skin ganha cerca de 340 MB por textura. Continuar?",
+                "At 8192 each painted texture takes over 750 MB of RAM and adds about 340 MB to the skin. Continue?"),
+                "PEGASU Studio", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        Settings.Current.PaintSize = size;
+        Settings.Current.Save();
+        // With nothing painted yet the textures can simply be prepared again.
+        if (_session.Position == 0 && !_session.Unsaved) StartSession(new PaintSession());
+        else MessageBox.Show(L.T("Vale para texturas que você ainda não pintou nesta aba.",
+            "Applies to textures you have not painted in this tab yet."), "PEGASU Studio");
+        DrawOptions();
     }
 
     private string SizeText() => _size < 0.01 ? $"{_size * 1000:0.0} mm" : $"{_size * 100:0.0} cm";
@@ -356,11 +362,30 @@ public partial class CarView
     private void SetIsolate(bool on)
     {
         _isolate = on;
-        if (!on) SelectPart(null);
+        if (!on) _chosen.Clear();
         else _panels["parts"].SetOpen(true);
+        PartsChanged();
+    }
+
+    private void TogglePart(GpuMesh mesh)
+    {
+        if (!_chosen.Remove(mesh)) _chosen.Add(mesh);
+        PartsChanged();
+    }
+
+    private void ClearParts()
+    {
+        _chosen.Clear();
+        PartsChanged();
+    }
+
+    private void PartsChanged()
+    {
+        _preview.Active = false;
         _redraw = true;
         DrawOptions();
         DrawPartsPanel();
+        MarkParts();
     }
 
     // ---------- colour ----------
@@ -477,7 +502,8 @@ public partial class CarView
         _partsBody.Children.Clear();
         var buttons = new WrapPanel();
         buttons.Children.Add(Ui.Button(L.T("Todas", "All"), () => SetIsolate(false), !_isolate));
-        buttons.Children.Add(Ui.Button(L.T("Só uma", "One"), () => SetIsolate(true), _isolate));
+        buttons.Children.Add(Ui.Button(L.T("Escolhidas", "Chosen"), () => SetIsolate(true), _isolate));
+        buttons.Children.Add(Ui.Button(L.T("Limpar", "Clear"), ClearParts));
         DockPanel.SetDock(buttons, Dock.Top);
         _partsBody.Children.Add(buttons);
         _partsBody.Children.Add(Fresh(_partList));
@@ -537,23 +563,25 @@ public partial class CarView
     private void FillParts()
     {
         if (_renderer == null) return;
-        _filling = true;
         _partList.Items.Clear();
         foreach (var mesh in _renderer.Meshes.Where(m => m.Diffuse != null).OrderBy(m => m.Mesh.Name, StringComparer.OrdinalIgnoreCase))
-            _partList.Items.Add(new ListBoxItem { Content = mesh.Mesh.Name, Tag = mesh, ToolTip = mesh.Diffuse,
-                Foreground = Ui.Brush("#D5E6F7"), IsSelected = mesh == _selected });
-        _filling = false;
+        {
+            var item = new ListBoxItem { Tag = mesh, ToolTip = mesh.Diffuse, Foreground = Ui.Brush("#D5E6F7") };
+            item.PreviewMouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                _isolate = true;
+                TogglePart(mesh);
+            };
+            _partList.Items.Add(item);
+        }
+        MarkParts();
     }
 
-    private void SelectPart(GpuMesh? mesh)
+    private void MarkParts()
     {
-        _selected = mesh;
-        _redraw = true;
-        _filling = true;
-        _partList.SelectedItem = _partList.Items.OfType<ListBoxItem>().FirstOrDefault(i => i.Tag == mesh);
-        if (_partList.SelectedItem != null) _partList.ScrollIntoView(_partList.SelectedItem);
-        _filling = false;
-        DrawOptions();
+        foreach (var item in _partList.Items.OfType<ListBoxItem>())
+            if (item.Tag is GpuMesh mesh) item.Content = (_chosen.Contains(mesh) ? "☑  " : "☐  ") + mesh.Mesh.Name;
     }
 
     private void Change(Action<PaintSession> action)
@@ -567,26 +595,30 @@ public partial class CarView
     private void Undo() => Change(s => s.GoTo(s.Position - 1));
     private void Redo() => Change(s => s.GoTo(s.Position + 1));
 
-    // Fills the isolated part's texture, or the body paint texture.
+    // Fills the textures of the chosen parts, or the body paint texture.
     private void Fill()
     {
         if (_renderer == null) return;
-        var name = _isolate && _selected != null ? _selected.Diffuse : _renderer.Meshes
-            .Where(m => Paintable(m) && m.Material != null)
-            .GroupBy(m => m.Diffuse!, StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(g => g.Sum(m => (long)m.Mesh.Indices.Length
-                * (m.Material!.Shader.Contains("damage") || m.Material.Props.GetValueOrDefault("useDetail") > 0.5f ? 100 : 1)))
-            .Select(g => g.Key).FirstOrDefault();
-        if (name == null || DocumentFor(name) is not { } doc) return;
-        var data = new byte[doc.Width * doc.Height * 4];
-        for (var i = 0; i < data.Length; i += 4)
-        {
-            data[i] = _color.B; data[i + 1] = _color.G; data[i + 2] = _color.R; data[i + 3] = 255;
-        }
+        var names = _isolate && _chosen.Count > 0
+            ? _chosen.Where(m => m.Diffuse != null).Select(m => m.Diffuse!).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            : _renderer.Meshes.Where(m => Paintable(m) && m.Material != null)
+                .GroupBy(m => m.Diffuse!, StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(g => g.Sum(m => (long)m.Mesh.Indices.Length
+                    * (m.Material!.Shader.Contains("damage") || m.Material.Props.GetValueOrDefault("useDetail") > 0.5f ? 100 : 1)))
+                .Select(g => g.Key).Take(1).ToList();
         var layer = new Layer { Name = L.T("Cor base ", "Base colour ") + _hex.Text, Icon = Tool.Square, Color = Argb(_color) };
-        layer.Data[name] = data;
-        doc.Changed = true;
-        Change(s => s.AddLayer(layer, L.T("Preencher", "Fill")));
+        foreach (var name in names)
+        {
+            if (DocumentFor(name) is not { } doc) continue;
+            var data = new byte[doc.Width * doc.Height * 4];
+            for (var i = 0; i < data.Length; i += 4)
+            {
+                data[i] = _color.B; data[i + 1] = _color.G; data[i + 2] = _color.R; data[i + 3] = 255;
+            }
+            layer.Data[name] = data;
+            doc.Changed = true;
+        }
+        if (layer.Data.Count > 0) Change(s => s.AddLayer(layer, L.T("Preencher", "Fill")));
     }
 
     // ---------- textures ----------

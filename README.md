@@ -11,6 +11,11 @@ Editor de skins para Assetto Corsa (Windows). / Assetto Corsa skin editor (Windo
 
 Bibliotecas: Vortice.Windows (MIT).
 
+### 0.4.1
+- Botão esquerdo pinta, direito gira a câmera
+- Traços rápidos contínuos; bordas sem halo claro sobre a pintura do carro
+- Escolha de várias peças; painéis redimensionáveis pelas bordas; visual refeito; texturas até 8192
+
 ## Baixar o programa
 Aba **Actions** → execução mais recente com ✓ → **Artifacts** → `PEGASU-Studio-win64`.
 

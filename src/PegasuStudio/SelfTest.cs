@@ -135,8 +135,25 @@ public partial class CarView
         using (var file = File.Create(Path.Combine(folder, "editor.png"))) encoder.Save(file);
         Say("ok   screenshot");
 
+        // One fast mouse jump must still give an unbroken line.
+        SetTool(Tool.Brush);
+        SetColor(Color.FromRgb(20, 220, 40), true);
+        SetSize(0.08);
+        Point from = centre + new System.Windows.Vector(-110, -20), to = centre + new System.Windows.Vector(110, 20);
+        PaintDown(from);
+        PaintMove(to);
+        PaintUp();
+        var holes = 0;
+        for (var i = 0; i <= 40; i++)
+        {
+            if (Raycast(from + (to - from) * i / 40.0, IsTarget) is not { } h) continue;
+            if (!_session.Documents[h.Mesh.Diffuse!].Sample(h.Uv).Equals(Color.FromRgb(20, 220, 40))) holes++;
+        }
+        Check(holes == 0, $"fast stroke without gaps ({holes} holes)");
+
         SetIsolate(true);
-        SelectPart(_renderer!.Meshes[0]);
+        TogglePart(_renderer!.Meshes[0]);
+        Check(_chosen.Count == 1 && IsTarget(_renderer.Meshes[0]), "part chosen");
         _redraw = true;
         await Wait();
         SetIsolate(false);
@@ -147,6 +164,7 @@ public partial class CarView
         var project = Path.Combine(folder, "test.pegasu");
         WriteProject(project);
         Check(LoadProject(project) && _session.Layers.Count == 2, "project reopened");
+        foreach (var size in new[] { 1024, 2048 }) SetResolution(size);
         ResetLayout();
         ApplyLanguage();
         await Wait();

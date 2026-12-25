@@ -16,8 +16,11 @@ using Format = Vortice.DXGI.Format;
 
 namespace PegasuStudio;
 
+public readonly record struct Chunk(Vector3 Min, Vector3 Max, int Start, int End);
+
 public sealed class GpuMesh
 {
+    public Chunk[] Chunks = Array.Empty<Chunk>(); // runs of triangles, to skip far ones quickly
     public required Kn5Mesh Mesh;
     public Kn5Material? Material;
     public required ID3D11Buffer Vertices, Indices;
@@ -97,9 +100,9 @@ float4 PS(V i) : SV_Target
         float px = max(fwidth(s), 1e-6);
         if (abs(dot(d, Normal.xyz)) < Center.w && dot(normalize(i.n), Normal.xyz) > 0.15)
         {
-            if (s < 0) c.rgb = lerp(c.rgb, Color.rgb, 0.55);
-            c.rgb = lerp(c.rgb, float3(1, 1, 1), saturate(1.5 - abs(s) / px));
-            c.rgb = lerp(c.rgb, float3(0, 0, 0), saturate(1.5 - abs(s - 2 * px) / px) * 0.7);
+            if (s < 0) c.rgb = lerp(c.rgb, Color.rgb, 0.45);
+            c.rgb = lerp(c.rgb, float3(1, 1, 1), saturate(1.0 - abs(s) / px) * 0.85);
+            c.rgb = lerp(c.rgb, float3(0, 0, 0), saturate(1.0 - abs(s - 1.5 * px) / px) * 0.5);
             if (abs(s) < 3 * px) c.a = 1;
         }
     }
@@ -222,6 +225,7 @@ float4 PS(V i) : SV_Target
             Meshes.Add(new GpuMesh
             {
                 Mesh = mesh,
+                Chunks = Split(mesh),
                 Material = material,
                 Vertices = _device.CreateBuffer<Vertex>(vertices, BindFlags.VertexBuffer),
                 Indices = _device.CreateBuffer<ushort>(mesh.Indices, BindFlags.IndexBuffer),
@@ -232,6 +236,25 @@ float4 PS(V i) : SV_Target
                 Diffuse = material?.Textures.GetValueOrDefault("txDiffuse")
             });
         }
+    }
+
+    private static Chunk[] Split(Kn5Mesh mesh)
+    {
+        const int run = 32 * 3;
+        var total = mesh.Indices.Length / 3 * 3;
+        var chunks = new List<Chunk>();
+        for (var start = 0; start < total; start += run)
+        {
+            var end = Math.Min(start + run, total);
+            Vector3 min = new(float.MaxValue), max = new(float.MinValue);
+            for (var i = start; i < end; i++)
+            {
+                min = Vector3.Min(min, mesh.Positions[mesh.Indices[i]]);
+                max = Vector3.Max(max, mesh.Positions[mesh.Indices[i]]);
+            }
+            chunks.Add(new Chunk(min, max, start, end));
+        }
+        return chunks.ToArray();
     }
 
     public void SetSkin(string? folder)
@@ -264,15 +287,15 @@ float4 PS(V i) : SV_Target
             _painted[document.TextureName] = entry;
             document.Invalidate();
         }
-        var area = document.TakePending();
-        if (area.Width <= 0) return;
+        var areas = document.TakePending();
+        if (areas.Count == 0) return;
         var pin = GCHandle.Alloc(document.Composed, GCHandleType.Pinned);
         try
         {
-            var pointer = pin.AddrOfPinnedObject() + (area.Y * document.Width + area.X) * 4;
-            _context.UpdateSubresource(entry.Texture, 0,
-                new Vortice.Mathematics.Box(area.X, area.Y, 0, area.X + area.Width, area.Y + area.Height, 1),
-                pointer, (uint)(document.Width * 4), 0u);
+            foreach (var area in areas)
+                _context.UpdateSubresource(entry.Texture, 0,
+                    new Vortice.Mathematics.Box(area.X, area.Y, 0, area.X + area.Width, area.Y + area.Height, 1),
+                    pin.AddrOfPinnedObject() + (area.Y * document.Width + area.X) * 4, (uint)(document.Width * 4), 0u);
         }
         finally { pin.Free(); }
         _context.GenerateMips(entry.View);
@@ -424,49 +447,53 @@ float4 PS(V i) : SV_Target
         Image.Unlock();
     }
 
-    public void Render(Matrix4x4 viewProjection, Vector3 eye, bool bare, GpuMesh? selected, bool isolate,
-        in BrushPreview preview, Func<GpuMesh, bool> isTarget)
+    /// <param name="ghost">Fades every part that was not chosen.</param>
+    /// <param name="highlight">Lights up the chosen parts, only while choosing.</param>
+    public void Render(Matrix4x4 viewProjection, Vector3 eye, bool bare, IReadOnlySet<GpuMesh> chosen, bool ghost,
+        bool highlight, in BrushPreview preview, Func<GpuMesh, bool> isTarget)
     {
         if (_colorView == null || _depthView == null || !Image.IsFrontBufferAvailable) return;
         Image.Lock();
         try
         {
-        _context.OMSetRenderTargets(_colorView, _depthView);
-        _context.RSSetViewport(0, 0, _width, _height);
-        _context.ClearRenderTargetView(_colorView, new Vortice.Mathematics.Color4(0.102f, 0.129f, 0.173f, 1f));
-        _context.ClearDepthStencilView(_depthView, DepthStencilClearFlags.Depth, 1f, 0);
-        _context.IASetInputLayout(_layout);
-        _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
-        _context.VSSetShader(_vertexShader);
-        _context.PSSetShader(_pixelShader);
-        _context.VSSetConstantBuffer(0, _constants);
-        _context.PSSetConstantBuffer(0, _constants);
-        _context.PSSetSampler(0, _sampler);
-        _context.RSSetState(_raster);
+            _context.OMSetRenderTargets(_colorView, _depthView);
+            _context.RSSetViewport(0, 0, _width, _height);
+            _context.ClearRenderTargetView(_colorView, new Vortice.Mathematics.Color4(0.102f, 0.129f, 0.173f, 1f));
+            _context.ClearDepthStencilView(_depthView, DepthStencilClearFlags.Depth, 1f, 0);
+            _context.IASetInputLayout(_layout);
+            _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+            _context.VSSetShader(_vertexShader);
+            _context.PSSetShader(_pixelShader);
+            _context.VSSetConstantBuffer(0, _constants);
+            _context.PSSetConstantBuffer(0, _constants);
+            _context.PSSetSampler(0, _sampler);
+            _context.RSSetState(_raster);
 
-        var ghost = isolate && selected != null;
-        _context.OMSetBlendState(_solid);
-        _context.OMSetDepthStencilState(_depthWrite);
-        foreach (var mesh in Meshes)
-            if (mesh.Kind < 2 && (!ghost || mesh == selected))
-                Draw(mesh, viewProjection, eye, bare, selected, preview, isTarget, 1);
+            _context.OMSetBlendState(_solid);
+            _context.OMSetDepthStencilState(_depthWrite);
+            foreach (var mesh in Meshes)
+                if (mesh.Kind < 2 && (!ghost || chosen.Contains(mesh)))
+                    Draw(mesh, viewProjection, eye, bare, highlight && chosen.Contains(mesh), preview, isTarget, 1);
 
-        _context.OMSetBlendState(_blend);
-        if (ghost && selected!.Kind == 2) Draw(selected, viewProjection, eye, bare, selected, preview, isTarget, 1);
-        _context.OMSetDepthStencilState(_depthRead);
-        var see = Meshes.Where(m => ghost ? m != selected : m.Kind == 2)
-            .OrderByDescending(m => Vector3.DistanceSquared((m.Min + m.Max) / 2, eye));
-        foreach (var mesh in see)
-            Draw(mesh, viewProjection, eye, bare, selected, preview, isTarget, ghost ? 0.06f : 1);
+            _context.OMSetBlendState(_blend);
+            if (ghost)
+                foreach (var mesh in Meshes)
+                    if (mesh.Kind == 2 && chosen.Contains(mesh))
+                        Draw(mesh, viewProjection, eye, bare, false, preview, isTarget, 1);
+            _context.OMSetDepthStencilState(_depthRead);
+            var see = Meshes.Where(m => ghost ? !chosen.Contains(m) : m.Kind == 2)
+                .OrderByDescending(m => Vector3.DistanceSquared((m.Min + m.Max) / 2, eye));
+            foreach (var mesh in see)
+                Draw(mesh, viewProjection, eye, bare, highlight && chosen.Contains(mesh), preview, isTarget, ghost ? 0.06f : 1);
 
-        _context.ResolveSubresource(_shared!, 0, _colorMs!, 0, Format.B8G8R8A8_UNorm);
-        _context.Flush();
-        Image.AddDirtyRect(new Int32Rect(0, 0, Image.PixelWidth, Image.PixelHeight));
+            _context.ResolveSubresource(_shared!, 0, _colorMs!, 0, Format.B8G8R8A8_UNorm);
+            _context.Flush();
+            Image.AddDirtyRect(new Int32Rect(0, 0, Image.PixelWidth, Image.PixelHeight));
         }
         finally { Image.Unlock(); }
     }
 
-    private void Draw(GpuMesh mesh, Matrix4x4 viewProjection, Vector3 eye, bool bare, GpuMesh? selected,
+    private void Draw(GpuMesh mesh, Matrix4x4 viewProjection, Vector3 eye, bool bare, bool lit,
         in BrushPreview preview, Func<GpuMesh, bool> isTarget, float alpha)
     {
         var m = mesh.Material;
@@ -495,7 +522,7 @@ float4 PS(V i) : SV_Target
             ViewProj = viewProjection,
             Eye = new Vector4(eye, 0),
             Flags = new Vector4(detail != null ? 1 : 0, m?.Props.GetValueOrDefault("detailUVMultiplier", 1) ?? 1, shade, clipMode),
-            Extra = new Vector4(alpha, mesh == selected ? 0.55f : 0, diffuse == null ? 1 : 0, show ? 1 : 0),
+            Extra = new Vector4(alpha, lit ? 0.55f : 0, diffuse == null ? 1 : 0, show ? 1 : 0),
             Center = new Vector4(s.Center, s.Depth),
             Normal = new Vector4(s.Normal, s.Shape is Tool.Rectangle or Tool.Square ? 1 : s.Shape == Tool.Triangle ? 2 : 0),
             Right = new Vector4(s.Right, s.HalfWidth),

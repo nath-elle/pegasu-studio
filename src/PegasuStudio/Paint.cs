@@ -47,6 +47,7 @@ public sealed class Layer
 /// <summary>One texture of the car being painted.</summary>
 public sealed class PaintDocument
 {
+    public const int Tile = 128;
     public readonly string TextureName;
     public readonly Pixels Base;
     public readonly byte[] Composed;
@@ -54,10 +55,13 @@ public sealed class PaintDocument
     public readonly Pixels? Detail;
     public readonly float Tiling;
     public bool Changed;
-    private Int32Rect _pending;
+    private readonly HashSet<int> _pending = new();
+    private readonly float _tintB = 1, _tintG = 1, _tintR = 1; // average paint colour of the detail texture
 
     public int Width => Base.Width;
     public int Height => Base.Height;
+    public int Columns => (Width + Tile - 1) / Tile;
+    public int Rows => (Height + Tile - 1) / Tile;
 
     public PaintDocument(string name, Pixels image, Pixels? detail, float tiling)
     {
@@ -67,51 +71,101 @@ public sealed class PaintDocument
         Tinted = detail != null;
         Tiling = tiling;
         Composed = (byte[])image.Data.Clone();
+        if (detail != null)
+        {
+            long b = 0, g = 0, r = 0, n = detail.Width * detail.Height;
+            for (var i = 0; i < n; i++) { b += detail.Data[i * 4]; g += detail.Data[i * 4 + 1]; r += detail.Data[i * 4 + 2]; }
+            (_tintB, _tintG, _tintR) = (b / 255f / n, g / 255f / n, r / 255f / n);
+        }
         Invalidate();
     }
 
-    public void Invalidate() => _pending = new Int32Rect(0, 0, Width, Height);
-
-    public Int32Rect TakePending()
+    public Int32Rect TileRect(int tile)
     {
-        var area = _pending;
-        _pending = default;
-        return area;
+        int x = tile % Columns * Tile, y = tile / Columns * Tile;
+        return new Int32Rect(x, y, Math.Min(Tile, Width - x), Math.Min(Tile, Height - y));
+    }
+
+    public void Invalidate()
+    {
+        for (var i = 0; i < Columns * Rows; i++) _pending.Add(i);
+    }
+
+    /// <summary>Areas the video card does not have yet.</summary>
+    public List<Int32Rect> TakePending()
+    {
+        var areas = _pending.Count == Columns * Rows
+            ? new List<Int32Rect> { new(0, 0, Width, Height) }
+            : _pending.Select(TileRect).ToList();
+        _pending.Clear();
+        return areas;
     }
 
     public void Compose(Int32Rect area, IReadOnlyList<Layer> layers)
     {
         if (area.Width <= 0 || area.Height <= 0) return;
-        var active = layers.Where(l => l.Visible && l.Opacity > 0 && l.Data.ContainsKey(TextureName))
-            .Select(l => (Data: l.Data[TextureName], Opacity: (float)l.Opacity)).ToArray();
+        var active = Visible(layers);
+        if (area.Width * area.Height > 20000) Parallel.For(area.Y, area.Y + area.Height, y => Row(y, area, active));
+        else for (var y = area.Y; y < area.Y + area.Height; y++) Row(y, area, active);
+        for (var y = area.Y / Tile; y <= (area.Y + area.Height - 1) / Tile; y++)
+        for (var x = area.X / Tile; x <= (area.X + area.Width - 1) / Tile; x++)
+            _pending.Add(y * Columns + x);
+    }
 
-        void Row(int y)
+    public void Compose(IReadOnlyCollection<int> tiles, IReadOnlyList<Layer> layers)
+    {
+        var active = Visible(layers);
+        Parallel.ForEach(tiles, tile =>
         {
-            for (var x = area.X; x < area.X + area.Width; x++)
-            {
-                var at = (y * Width + x) * 4;
-                float b = Base.Data[at], g = Base.Data[at + 1], r = Base.Data[at + 2], a = Base.Data[at + 3];
-                // Where the game tints the texture with the paint colour, the base only holds shading.
-                var shade = Tinted && a < 128 ? (0.114f * b + 0.587f * g + 0.299f * r) / 255f : 1f;
-                foreach (var (data, opacity) in active)
-                {
-                    var cover = data[at + 3] / 255f * opacity;
-                    if (cover <= 0) continue;
-                    b += (data[at] * shade - b) * cover;
-                    g += (data[at + 1] * shade - g) * cover;
-                    r += (data[at + 2] * shade - r) * cover;
-                    a += (255 - a) * cover;
-                }
-                Composed[at] = (byte)(b + 0.5f);
-                Composed[at + 1] = (byte)(g + 0.5f);
-                Composed[at + 2] = (byte)(r + 0.5f);
-                Composed[at + 3] = (byte)(a + 0.5f);
-            }
-        }
+            var area = TileRect(tile);
+            for (var y = area.Y; y < area.Y + area.Height; y++) Row(y, area, active);
+        });
+        _pending.UnionWith(tiles);
+    }
 
-        if (area.Width * area.Height > 20000) Parallel.For(area.Y, area.Y + area.Height, Row);
-        else for (var y = area.Y; y < area.Y + area.Height; y++) Row(y);
-        _pending = Union(_pending, area);
+    private (byte[] Data, float Opacity)[] Visible(IReadOnlyList<Layer> layers) =>
+        layers.Where(l => l.Visible && l.Opacity > 0 && l.Data.ContainsKey(TextureName))
+            .Select(l => (l.Data[TextureName], (float)l.Opacity)).ToArray();
+
+    private void Row(int y, Int32Rect area, (byte[] Data, float Opacity)[] layers)
+    {
+        for (var x = area.X; x < area.X + area.Width; x++)
+        {
+            var at = (y * Width + x) * 4;
+            float b = Base.Data[at], g = Base.Data[at + 1], r = Base.Data[at + 2], a = Base.Data[at + 3];
+            // Where the game tints the texture with the paint colour, the base only holds shading.
+            var shade = Tinted && a < 128 ? (0.114f * b + 0.587f * g + 0.299f * r) / 255f : 1f;
+            // How much each channel is darkened by the tint at this texel: lerp(detail, 1, alpha).
+            float tb = 1, tg = 1, tr = 1;
+            if (Tinted)
+            {
+                var keep = a / 255f;
+                tb = _tintB + (1 - _tintB) * keep;
+                tg = _tintG + (1 - _tintG) * keep;
+                tr = _tintR + (1 - _tintR) * keep;
+            }
+            foreach (var (data, opacity) in layers)
+            {
+                var cover = data[at + 3] / 255f * opacity;
+                if (cover <= 0) continue;
+                // Blends what is seen on the car, so soft edges never turn pale.
+                b = Mix(b, data[at] * shade, ref tb, cover);
+                g = Mix(g, data[at + 1] * shade, ref tg, cover);
+                r = Mix(r, data[at + 2] * shade, ref tr, cover);
+                a += (255 - a) * cover;
+            }
+            Composed[at] = (byte)(b + 0.5f);
+            Composed[at + 1] = (byte)(g + 0.5f);
+            Composed[at + 2] = (byte)(r + 0.5f);
+            Composed[at + 3] = (byte)(a + 0.5f);
+        }
+    }
+
+    private static float Mix(float under, float paint, ref float tint, float cover)
+    {
+        var weight = tint * (1 - cover);
+        tint = weight + cover;
+        return Math.Min(255, (under * weight + paint * cover) / tint);
     }
 
     /// <summary>Colour as seen on the car at a texture coordinate.</summary>
@@ -144,14 +198,31 @@ public sealed class PaintDocument
     }
 }
 
+/// <summary>One step of a stroke: the brush swept from one point to the next.</summary>
+public readonly record struct Segment(Vector3 From, Stamp Stamp)
+{
+    public float Reach => MathF.Sqrt(Stamp.HalfWidth * Stamp.HalfWidth + Stamp.HalfHeight * Stamp.HalfHeight);
+    public Vector3 Low => Vector3.Min(From, Stamp.Center) - new Vector3(Reach);
+    public Vector3 High => Vector3.Max(From, Stamp.Center) + new Vector3(Reach);
+
+    public float DistanceTo(Vector3 point, out Vector3 offset)
+    {
+        var sweep = Stamp.Center - From;
+        var length = sweep.LengthSquared();
+        var along = length > 0 ? Math.Clamp(Vector3.Dot(point - From, sweep) / length, 0, 1) : 1;
+        offset = point - (From + sweep * along);
+        return offset.Length();
+    }
+}
+
 /// <summary>Layers, history and painted textures of one car and skin.</summary>
 public sealed class PaintSession
 {
+    // Only the tiles a stroke reaches are copied, so starting one is instant.
     private sealed class Touched
     {
         public required PaintDocument Document;
-        public required byte[] Before, Mask;
-        public Int32Rect Area;
+        public readonly Dictionary<int, (byte[] Before, byte[] Mask)> Tiles = new();
     }
 
     public readonly Dictionary<string, PaintDocument> Documents = new(StringComparer.OrdinalIgnoreCase);
@@ -185,118 +256,165 @@ public sealed class PaintSession
         Painting = true;
     }
 
-    /// <summary>Sweeps the stamp from one place to the next over the triangles of one texture.</summary>
-    public void Paint(PaintDocument doc, IEnumerable<GpuMesh> meshes, in Stamp s, Vector3 from, Color color,
+    /// <summary>Paints a run of stroke segments over the triangles of one texture.</summary>
+    public void Paint(PaintDocument doc, IReadOnlyList<GpuMesh> meshes, IReadOnlyList<Segment> segments, Color color,
         float opacity, float hardness, bool erase)
     {
-        if (!Painting) return;
-        var to = s.Center;
-        var sweep = to - from;
-        var lengthSquared = sweep.LengthSquared();
-        var reach = MathF.Sqrt(s.HalfWidth * s.HalfWidth + s.HalfHeight * s.HalfHeight);
-        var depth = s.Depth;
-        var soft = (1 - hardness) * MathF.Min(s.HalfWidth, s.HalfHeight);
-        var low = Vector3.Min(from, to) - new Vector3(reach);
-        var high = Vector3.Max(from, to) + new Vector3(reach);
-        Touched? touched = _stroke.GetValueOrDefault(doc);
-        int width = doc.Width, height = doc.Height;
-        int x0 = width, y0 = height, x1 = -1, y1 = -1;
+        if (!Painting || segments.Count == 0) return;
+        const int tile = PaintDocument.Tile, block = 16;
         var layer = ActiveLayer;
         if (erase && !layer.Data.ContainsKey(doc.TextureName)) return;
         byte[]? target = null;
+        int width = doc.Width, height = doc.Height, columns = doc.Columns;
+        var bounds = segments.Select(s => (Segment: s, s.Low, s.High, s.Reach)).ToArray();
+        var low = bounds.Aggregate(new Vector3(float.MaxValue), (v, s) => Vector3.Min(v, s.Low));
+        var high = bounds.Aggregate(new Vector3(float.MinValue), (v, s) => Vector3.Max(v, s.High));
+        var touching = new List<int>();
+        var near = new List<int>();
+        var dirty = new HashSet<int>();
+        _stroke.TryGetValue(doc, out var touched);
+        var current = -1;
+        (byte[] Before, byte[] Mask) store = default;
+
+        static bool Apart(Vector3 aLow, Vector3 aHigh, Vector3 bLow, Vector3 bHigh) =>
+            aHigh.X < bLow.X || aLow.X > bHigh.X || aHigh.Y < bLow.Y || aLow.Y > bHigh.Y || aHigh.Z < bLow.Z || aLow.Z > bHigh.Z;
 
         foreach (var gpu in meshes)
         {
-            if (gpu.Max.X < low.X || gpu.Min.X > high.X || gpu.Max.Y < low.Y || gpu.Min.Y > high.Y
-                || gpu.Max.Z < low.Z || gpu.Min.Z > high.Z) continue;
+            if (Apart(gpu.Min, gpu.Max, low, high)) continue;
             var mesh = gpu.Mesh;
-            for (var i = 0; i + 2 < mesh.Indices.Length; i += 3)
+            foreach (var chunk in gpu.Chunks)
             {
-                int ia = mesh.Indices[i], ib = mesh.Indices[i + 1], ic = mesh.Indices[i + 2];
-                Vector3 pa = mesh.Positions[ia], pb = mesh.Positions[ib], pc = mesh.Positions[ic];
-                if (MathF.Max(pa.X, MathF.Max(pb.X, pc.X)) < low.X || MathF.Min(pa.X, MathF.Min(pb.X, pc.X)) > high.X ||
-                    MathF.Max(pa.Y, MathF.Max(pb.Y, pc.Y)) < low.Y || MathF.Min(pa.Y, MathF.Min(pb.Y, pc.Y)) > high.Y ||
-                    MathF.Max(pa.Z, MathF.Max(pb.Z, pc.Z)) < low.Z || MathF.Min(pa.Z, MathF.Min(pb.Z, pc.Z)) > high.Z) continue;
-                var normal = mesh.Normals[ia] + mesh.Normals[ib] + mesh.Normals[ic];
-                if (Vector3.Dot(Vector3.Normalize(normal), s.Normal) < 0.15f) continue;
-
-                var size = new Vector2(width, height);
-                Vector2 a = mesh.Uvs[ia] * size, b = mesh.Uvs[ib] * size, c = mesh.Uvs[ic] * size;
-                var area = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
-                if (MathF.Abs(area) < 1e-6f) continue;
-                var texel = MathF.Max(MathF.Sqrt(Vector3.Cross(pb - pa, pc - pa).Length() / MathF.Abs(area)), 1e-6f);
-
-                int left = (int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X))) - 1;
-                int right = (int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X))) + 1;
-                int top = (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y))) - 1;
-                int bottom = (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y))) + 1;
-                if (right - left > width * 2 || bottom - top > height * 2) continue;
-
-                // One texel of tolerance so that no gaps appear along UV seams.
-                var ea = -Vector2.Distance(b, c) / MathF.Abs(area);
-                var eb = -Vector2.Distance(c, a) / MathF.Abs(area);
-                var ec = -Vector2.Distance(a, b) / MathF.Abs(area);
-
-                for (var y = top; y <= bottom; y++)
-                for (var x = left; x <= right; x++)
+                if (Apart(chunk.Min, chunk.Max, low, high)) continue;
+                for (var i = chunk.Start; i < chunk.End; i += 3)
                 {
-                    float px = x + 0.5f, py = y + 0.5f;
-                    var wa = ((b.X - px) * (c.Y - py) - (c.X - px) * (b.Y - py)) / area;
-                    var wb = ((c.X - px) * (a.Y - py) - (a.X - px) * (c.Y - py)) / area;
-                    var wc = 1 - wa - wb;
-                    if (wa < ea || wb < eb || wc < ec) continue;
-                    var point = pa * wa + pb * wb + pc * wc;
-                    var along = lengthSquared > 0 ? Math.Clamp(Vector3.Dot(point - from, sweep) / lengthSquared, 0, 1) : 1;
-                    var d = point - (from + sweep * along);
-                    if (MathF.Abs(Vector3.Dot(d, s.Normal)) > depth) continue;
-                    var distance = s.Distance(Vector3.Dot(d, s.Right), Vector3.Dot(d, s.Up));
-                    var cover = MathF.Min(0.5f - distance / texel, 1);
-                    if (soft > 0) cover = MathF.Min(cover, -distance / soft);
-                    if (cover <= 0) continue;
-                    var value = (byte)(cover * opacity * 255 + 0.5f);
-                    if (value == 0) continue;
+                    int ia = mesh.Indices[i], ib = mesh.Indices[i + 1], ic = mesh.Indices[i + 2];
+                    Vector3 pa = mesh.Positions[ia], pb = mesh.Positions[ib], pc = mesh.Positions[ic];
+                    var min = Vector3.Min(pa, Vector3.Min(pb, pc));
+                    var max = Vector3.Max(pa, Vector3.Max(pb, pc));
+                    if (Apart(min, max, low, high)) continue;
+                    var normal = Vector3.Normalize(mesh.Normals[ia] + mesh.Normals[ib] + mesh.Normals[ic]);
+                    touching.Clear();
+                    for (var k = 0; k < bounds.Length; k++)
+                        if (!Apart(min, max, bounds[k].Low, bounds[k].High) && Vector3.Dot(normal, bounds[k].Segment.Stamp.Normal) >= 0.15f)
+                            touching.Add(k);
+                    if (touching.Count == 0) continue;
 
-                    int tx = PaintDocument.Wrap(x, width), ty = PaintDocument.Wrap(y, height), n = ty * width + tx;
-                    if (touched == null) touched = Touch(doc, layer);
-                    if (value <= touched.Mask[n]) continue;
-                    target ??= layer.Data[doc.TextureName];
-                    touched.Mask[n] = value;
-                    Over(target, touched.Before, n * 4, color, value / 255f, erase);
-                    if (tx < x0) x0 = tx;
-                    if (tx > x1) x1 = tx;
-                    if (ty < y0) y0 = ty;
-                    if (ty > y1) y1 = ty;
+                    var size = new Vector2(width, height);
+                    Vector2 a = mesh.Uvs[ia] * size, b = mesh.Uvs[ib] * size, c = mesh.Uvs[ic] * size;
+                    var area = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
+                    if (MathF.Abs(area) < 1e-6f) continue;
+                    var texel = MathF.Max(MathF.Sqrt(Vector3.Cross(pb - pa, pc - pa).Length() / MathF.Abs(area)), 1e-6f);
+                    // Upper bound of the distance on the car covered by one texel.
+                    var perU = ((pb - pa) * (c.Y - a.Y) - (pc - pa) * (b.Y - a.Y)) / area;
+                    var perV = ((pc - pa) * (b.X - a.X) - (pb - pa) * (c.X - a.X)) / area;
+                    var stretch = MathF.Sqrt(perU.LengthSquared() + perV.LengthSquared());
+
+                    int left = (int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X))) - 1;
+                    int right = (int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X))) + 1;
+                    int top = (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y))) - 1;
+                    int bottom = (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y))) + 1;
+                    if (right - left > width * 2 || bottom - top > height * 2) continue;
+
+                    // One texel of tolerance so that no gaps appear along UV seams.
+                    var ea = -Vector2.Distance(b, c) / MathF.Abs(area);
+                    var eb = -Vector2.Distance(c, a) / MathF.Abs(area);
+                    var ec = -Vector2.Distance(a, b) / MathF.Abs(area);
+
+                    for (var by = top; by <= bottom; by += block)
+                    for (var bx = left; bx <= right; bx += block)
+                    {
+                        // Skips whole blocks of a large triangle that the stroke does not reach.
+                        float mx = bx + block / 2f, my = by + block / 2f;
+                        var centre = pa + perU * (mx - a.X) + perV * (my - a.Y);
+                        var radius = stretch * block * 0.75f;
+                        near.Clear();
+                        foreach (var k in touching)
+                            if (bounds[k].Segment.DistanceTo(centre, out _) <= bounds[k].Reach + radius) near.Add(k);
+                        if (near.Count == 0) continue;
+
+                        for (var y = by; y < by + block && y <= bottom; y++)
+                        for (var x = bx; x < bx + block && x <= right; x++)
+                        {
+                            float px = x + 0.5f, py = y + 0.5f;
+                            var wa = ((b.X - px) * (c.Y - py) - (c.X - px) * (b.Y - py)) / area;
+                            var wb = ((c.X - px) * (a.Y - py) - (a.X - px) * (c.Y - py)) / area;
+                            var wc = 1 - wa - wb;
+                            if (wa < ea || wb < eb || wc < ec) continue;
+                            var point = pa * wa + pb * wb + pc * wc;
+                            var cover = 0f;
+                            foreach (var k in near)
+                            {
+                                var segment = bounds[k].Segment;
+                                var s = segment.Stamp;
+                                segment.DistanceTo(point, out var d);
+                                if (MathF.Abs(Vector3.Dot(d, s.Normal)) > s.Depth) continue;
+                                var distance = s.Distance(Vector3.Dot(d, s.Right), Vector3.Dot(d, s.Up));
+                                var here = MathF.Min(0.5f - distance / texel, 1);
+                                var soft = (1 - hardness) * MathF.Min(s.HalfWidth, s.HalfHeight);
+                                if (soft > 0) here = MathF.Min(here, -distance / soft);
+                                if (here > cover) cover = here;
+                                if (cover >= 1) break;
+                            }
+                            if (cover <= 0) continue;
+                            var value = (byte)(cover * opacity * 255 + 0.5f);
+                            if (value == 0) continue;
+
+                            int tx = PaintDocument.Wrap(x, width), ty = PaintDocument.Wrap(y, height);
+                            var index = ty / tile * columns + tx / tile;
+                            if (index != current)
+                            {
+                                if (touched == null) _stroke[doc] = touched = new Touched { Document = doc };
+                                target ??= DataOf(layer, doc);
+                                if (!touched.Tiles.TryGetValue(index, out store))
+                                    touched.Tiles[index] = store = (Snapshot(target, doc, index), new byte[tile * tile]);
+                                current = index;
+                            }
+                            var local = ty % tile * tile + tx % tile;
+                            if (value <= store.Mask[local]) continue;
+                            store.Mask[local] = value;
+                            Over(target!, (ty * width + tx) * 4, store.Before, local * 4, color, value / 255f, erase);
+                            dirty.Add(index);
+                        }
+                    }
                 }
             }
         }
-
-        if (x1 < x0 || touched == null) return;
-        var dirty = new Int32Rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
-        touched.Area = PaintDocument.Union(touched.Area, dirty);
-        doc.Compose(dirty, Layers);
+        if (dirty.Count > 0) doc.Compose(dirty, Layers);
     }
 
-    private Touched Touch(PaintDocument doc, Layer layer)
+    private static byte[] DataOf(Layer layer, PaintDocument doc)
     {
         if (!layer.Data.TryGetValue(doc.TextureName, out var data))
             layer.Data[doc.TextureName] = data = new byte[doc.Width * doc.Height * 4];
-        return _stroke[doc] = new Touched { Document = doc, Before = (byte[])data.Clone(), Mask = new byte[doc.Width * doc.Height] };
+        return data;
     }
 
-    private static void Over(byte[] target, byte[] under, int at, Color color, float alpha, bool erase)
+    // Copy of one tile, with rows of a full tile width.
+    private static byte[] Snapshot(byte[] data, PaintDocument doc, int tile)
+    {
+        var r = doc.TileRect(tile);
+        var result = new byte[PaintDocument.Tile * PaintDocument.Tile * 4];
+        for (var y = 0; y < r.Height; y++)
+            Buffer.BlockCopy(data, ((r.Y + y) * doc.Width + r.X) * 4, result, y * PaintDocument.Tile * 4, r.Width * 4);
+        return result;
+    }
+
+    private static void Over(byte[] target, int to, byte[] under, int at, Color color, float alpha, bool erase)
     {
         var a = under[at + 3] / 255f;
         if (erase)
         {
-            target[at + 3] = (byte)(a * (1 - alpha) * 255 + 0.5f);
+            (target[to], target[to + 1], target[to + 2]) = (under[at], under[at + 1], under[at + 2]);
+            target[to + 3] = (byte)(a * (1 - alpha) * 255 + 0.5f);
             return;
         }
         var result = alpha + a * (1 - alpha);
         float Mix(byte top, byte bottom) => (top * alpha + bottom * a * (1 - alpha)) / result;
-        target[at] = (byte)Mix(color.B, under[at]);
-        target[at + 1] = (byte)Mix(color.G, under[at + 1]);
-        target[at + 2] = (byte)Mix(color.R, under[at + 2]);
-        target[at + 3] = (byte)(result * 255 + 0.5f);
+        target[to] = (byte)Mix(color.B, under[at]);
+        target[to + 1] = (byte)Mix(color.G, under[at + 1]);
+        target[to + 2] = (byte)Mix(color.R, under[at + 2]);
+        target[to + 3] = (byte)(result * 255 + 0.5f);
     }
 
     public void End(string label)
@@ -306,11 +424,12 @@ public sealed class PaintSession
         var layer = ActiveLayer;
         var added = _newLayer;
         var at = Active;
-        var pieces = _stroke.Values.Where(t => t.Area.Width > 0).Select(t =>
+        var pieces = _stroke.Values.SelectMany(t => t.Tiles.Select(pair =>
         {
-            var data = layer.Data[t.Document.TextureName];
-            return (t.Document, t.Area, Old: Copy(t.Before, t.Document.Width, t.Area), New: Copy(data, t.Document.Width, t.Area));
-        }).ToList();
+            var area = t.Document.TileRect(pair.Key);
+            var now = Snapshot(layer.Data[t.Document.TextureName], t.Document, pair.Key);
+            return (t.Document, Area: area, Old: Shrink(pair.Value.Before, area), New: Shrink(now, area));
+        })).ToList();
         _stroke.Clear();
 
         if (pieces.Count == 0)
@@ -338,11 +457,11 @@ public sealed class PaintSession
         Add(label, () => Apply(false), () => Apply(true));
     }
 
-    private static byte[] Copy(byte[] source, int width, Int32Rect r)
+    private static byte[] Shrink(byte[] tile, Int32Rect r)
     {
         var result = new byte[r.Width * r.Height * 4];
         for (var y = 0; y < r.Height; y++)
-            Buffer.BlockCopy(source, ((r.Y + y) * width + r.X) * 4, result, y * r.Width * 4, r.Width * 4);
+            Buffer.BlockCopy(tile, y * PaintDocument.Tile * 4, result, y * r.Width * 4, r.Width * 4);
         return result;
     }
 
