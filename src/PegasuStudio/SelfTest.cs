@@ -106,7 +106,7 @@ public partial class CarView
         SetSize(0.15);
         SetColor(Color.FromRgb(230, 25, 25), true);
         Check(PaintDown(centre), "brush starts");
-        PaintMove(centre + new Vector(120, -30));
+        PaintMove(centre + new System.Windows.Vector(120, -30));
         PaintUp();
         var doc = _session.Documents.Values.First();
         int Red() => Enumerable.Range(0, doc.Width * doc.Height).Count(i => doc.Composed[i * 4 + 2] > 180 && doc.Composed[i * 4 + 1] < 80);
@@ -120,10 +120,10 @@ public partial class CarView
         SetTool(Tool.Circle);
         SetColor(Color.FromRgb(30, 110, 230), true);
         SetSize(0.5);
-        PaintDown(centre + new Vector(-60, 40));
+        PaintDown(centre + new System.Windows.Vector(-60, 40));
         Check(_session.Layers.Count == 2, "shape goes to a new layer");
         SetTool(Tool.Triangle);
-        Hover(centre + new Vector(150, 60));
+        Hover(centre + new System.Windows.Vector(150, 60));
         Check(_preview.Active, "preview follows the mouse");
         _redraw = true;
         await Wait(800);
