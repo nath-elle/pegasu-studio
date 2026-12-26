@@ -24,7 +24,7 @@ public sealed class Settings
 
     private static string FilePath => Path.Combine(AppContext.BaseDirectory, "pegasu-settings.json");
     public Dictionary<string, PanelState> Panels { get; set; } = new();
-    public int PaintSize { get; set; } = 2048;
+    public int TextureSize { get; set; } = 4096; // longest side of a painted texture, at least
 
     public static Settings Current { get; } = Load();
 
@@ -34,6 +34,7 @@ public sealed class Settings
         {
             var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
             s.Favorites = new HashSet<string>(s.Favorites, StringComparer.OrdinalIgnoreCase);
+            s.Panels.Clear(); // every start opens with the standard window layout
             return s;
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return new Settings(); }

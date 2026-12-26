@@ -192,6 +192,8 @@ public sealed class PaintDocument
     private readonly bool _keepPattern;
     private readonly float _tintB = 1, _tintG = 1, _tintR = 1; // average paint colour of the detail texture
 
+    private readonly float _light = 255; // base brightness where the paint is fully lit
+
     public int Width => Base.Width;
     public int Height => Base.Height;
     public int Columns => (Width + Tile - 1) / Tile;
@@ -212,6 +214,20 @@ public sealed class PaintDocument
             long b = 0, g = 0, r = 0, n = detail.Width * detail.Height;
             for (var i = 0; i < n; i++) { b += detail.Data[i * 4]; g += detail.Data[i * 4 + 1]; r += detail.Data[i * 4 + 2]; }
             (_tintB, _tintG, _tintR) = (b / 255f / n, g / 255f / n, r / 255f / n);
+        }
+        if (Tinted)
+        {
+            var histogram = new int[256];
+            var count = 0;
+            for (var i = 0; i < image.Data.Length; i += 4)
+                if (image.Data[i + 3] < 128)
+                {
+                    histogram[(29 * image.Data[i] + 150 * image.Data[i + 1] + 77 * image.Data[i + 2]) >> 8]++;
+                    count++;
+                }
+            var level = 255;
+            for (var above = 0; level > 128 && (above += histogram[level]) <= count / 10; level--) { }
+            _light = level;
         }
         Invalidate();
     }
@@ -306,7 +322,7 @@ public sealed class PaintDocument
             var at = (y * Width + x) * 4;
             float b = Base.Data[at], g = Base.Data[at + 1], r = Base.Data[at + 2], a = Base.Data[at + 3];
             // Where the game tints the texture with the paint colour, the base only holds shading.
-            var shade = Tinted && a < 128 ? (0.114f * b + 0.587f * g + 0.299f * r) / 255f : 1f;
+            var shade = Tinted && a < 128 ? MathF.Min(1, (0.114f * b + 0.587f * g + 0.299f * r) / _light) : 1f;
             // How much each channel is darkened by the tint at this texel: lerp(detail, 1, alpha).
             float tb = 1, tg = 1, tr = 1;
             if (Tinted)
@@ -669,6 +685,34 @@ public sealed class PaintSession
             Buffer.BlockCopy(piece, y * r.Width * 4, target, ((r.Y + y) * width + r.X) * 4, r.Width * 4);
     }
 
+    // ---------- resolution ----------
+
+    /// <summary>
+    /// Prepares the painted textures again at another size. Images and shapes are drawn again from the
+    /// originals, so they gain all the new detail. Brush paint is resized. The undo history starts over.
+    /// </summary>
+    public void Resize(Func<PaintDocument, PaintDocument?> make)
+    {
+        foreach (var name in Documents.Keys.ToList())
+        {
+            var old = Documents[name];
+            var doc = make(old);
+            if (doc == null || (doc.Width == old.Width && doc.Height == old.Height)) continue;
+            doc.Changed = old.Changed;
+            Documents[name] = doc;
+            foreach (var layer in Layers)
+            foreach (var buffers in new[] { layer.Data, layer.Top })
+                if (buffers.TryGetValue(name, out var data))
+                    buffers[name] = new Pixels(old.Width, old.Height, data).ResizePaint(doc.Width, doc.Height).Data;
+        }
+        foreach (var layer in Layers) { layer.Raster.Clear(); layer.RasterTiles.Clear(); }
+        _cache?.Clear();
+        _history.Clear();
+        Position = 0;
+        foreach (var layer in Layers) Refresh(layer);
+        Recompose();
+    }
+
     // ---------- layers and history ----------
 
     public void Recompose(Layer? only = null)
@@ -858,8 +902,8 @@ public sealed class PaintSession
                     var perU = ((pb - pa) * (c.Y - a.Y) - (pc - pa) * (b.Y - a.Y)) / area;
                     var perV = ((pc - pa) * (b.X - a.X) - (pb - pa) * (c.X - a.X)) / area;
                     var stretch = MathF.Sqrt(perU.LengthSquared() + perV.LengthSquared());
-                    // Which smaller copy of the picture matches the size of one texel.
-                    var lod = picture == null ? 0 : MathF.Log2(MathF.Max(1, texel / MathF.Max(1e-6f, decal.Height / picture.Height)));
+                    // Size of one texel measured on the picture.
+                    float du = texel / MathF.Max(1e-6f, decal.Width), dv = texel / MathF.Max(1e-6f, decal.Height);
 
                     int left = (int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X))) - 1;
                     int right = (int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X))) + 1;
@@ -896,7 +940,7 @@ public sealed class PaintSession
                             if (picture != null)
                             {
                                 var u = lx / (2 * s.HalfWidth) + 0.5f;
-                                picture.Sample(decal.Flip ? 1 - u : u, 0.5f - ly / (2 * s.HalfHeight), lod,
+                                picture.Sample(decal.Flip ? 1 - u : u, 0.5f - ly / (2 * s.HalfHeight), du, dv,
                                     out var sb, out var sg, out var sr, out var sa);
                                 paint = new Vector3(sb, sg, sr);
                                 alpha *= sa / 255f;

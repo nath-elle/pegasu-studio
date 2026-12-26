@@ -130,16 +130,17 @@ public partial class CarView
         _ => L.T("Salvar skin", "Save skin")
     };
 
+    // The standard layout, made for a maximised window on a 1366x768 screen; panels keep to their sides on larger ones.
     private static PanelState Default(string id) => id switch
     {
-        "color" => new PanelState { X = -252, Y = 8, Width = 230, Height = 350 },
-        "layers" => new PanelState { X = -252, Y = 372, Width = 244, Height = 300 },
-        "assets" => new PanelState { X = 8, Y = -288, Width = 340, Height = 280 },
-        "adjust" => new PanelState { X = -512, Y = 8, Width = 250, Height = 390, Open = false },
-        "view2d" => new PanelState { X = 8, Y = 8, Width = 420, Height = 440, Open = false },
-        "parts" => new PanelState { X = 8, Y = 8, Width = 220, Height = 260, Open = false },
-        "history" => new PanelState { X = 8, Y = 280, Width = 220, Height = 260, Open = false },
-        _ => new PanelState { X = -512, Y = 8, Width = 250, Height = 520, Open = false }
+        "view2d" => new PanelState { X = 1, Y = 1, Width = 184, Height = 238 },
+        "assets" => new PanelState { X = 1, Y = 244, Width = 184, Height = 252 },
+        "color" => new PanelState { X = -191, Y = 1, Width = 190, Height = 286 },
+        "layers" => new PanelState { X = -190, Y = 288, Width = 189, Height = 256 },
+        "parts" => new PanelState { X = -421, Y = -145, Width = 226, Height = 130 },
+        "adjust" => new PanelState { X = -450, Y = 8, Width = 250, Height = 390, Open = false },
+        "history" => new PanelState { X = 192, Y = 1, Width = 200, Height = 260, Open = false },
+        _ => new PanelState { X = -450, Y = 8, Width = 250, Height = 520, Open = false }
     };
 
     private readonly Grid _colorBody = new();
@@ -331,7 +332,11 @@ public partial class CarView
                     Ui.Button(L.T("Recortar ao aplicar", "Cut out when placing"), () => { _cutOnPlace = !_cutOnPlace; DrawOptions(); }, _cutOnPlace)));
         }
         if (_tool == Tool.Cut)
-            Options.Children.Add(Ui.Group(L.T("Pincel", "Brush"),
+            Options.Children.Add(Ui.Group(L.T("Recorte", "Cut"),
+                Ui.Button(L.T("Pincel", "Brush"), () => { _cutBox = false; DrawOptions(); }, !_cutBox),
+                Ui.Button(L.T("Retângulo", "Rectangle"), () => { _cutBox = true; DrawOptions(); }, _cutBox,
+                    L.T("Arraste para marcar uma área", "Drag to mark an area")),
+                Ui.Label("   "),
                 Ui.Button(L.T("Manter", "Keep"), () => { _cutRemoves = false; DrawOptions(); }, !_cutRemoves),
                 Ui.Button(L.T("Tirar", "Remove"), () => { _cutRemoves = true; DrawOptions(); }, _cutRemoves),
                 Ui.Button(L.T("Mostrar tudo", "Show all"), ClearMask),
@@ -349,31 +354,61 @@ public partial class CarView
         }
         if (_tool is Tool.Navigate or Tool.Transform || IsMaskTool(_tool)) return;
 
-        Options.Children.Add(Ui.Group("", Ui.Menu(L.T($"Textura {Settings.Current.PaintSize} px  ▾", $"Texture {Settings.Current.PaintSize} px  ▾"), () =>
-            new[] { 1024, 2048, 4096, 8192 }.Select(size => (
+        if (_tool == Tool.Image && _picture != null) Options.Children.Add(Ui.Group("", Fresh(_density)));
+        Options.Children.Add(Ui.Group("", Ui.Menu(L.T($"Textura {Settings.Current.TextureSize} px  ▾", $"Texture {Settings.Current.TextureSize} px  ▾"), () =>
+            new[] { 2048, 4096, 8192 }.Select(size => (
                 size + size switch
                 {
-                    1024 => L.T("   (leve)", "   (light)"),
-                    2048 => L.T("   (padrão)", "   (default)"),
-                    4096 => L.T("   (pesado)", "   (heavy)"),
-                    _ => L.T("   (muito pesado)", "   (very heavy)")
+                    2048 => L.T("   (leve)", "   (light)"),
+                    4096 => L.T("   (padrão, nítido)", "   (default, sharp)"),
+                    _ => L.T("   (máximo, muito pesado)", "   (maximum, very heavy)")
                 },
-                Settings.Current.PaintSize == size,
+                Settings.Current.TextureSize == size,
                 (Action)(() => SetResolution(size)))))));
     }
 
     private void SetResolution(int size)
     {
-        if (size == 8192 && MessageBox.Show(L.T("Em 8192 cada textura pintada passa de 750 MB de RAM e a skin ganha cerca de 340 MB por textura. Continuar?",
-                "At 8192 each painted texture takes over 750 MB of RAM and adds about 340 MB to the skin. Continue?"),
-                "PEGASU Studio", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
-        Settings.Current.PaintSize = size;
+        PaintUp();
+        if (!Ui.Unattended)
+        {
+            if (size == 8192 && MessageBox.Show(L.T("Em 8192 cada textura pintada passa de 750 MB de RAM e a skin ganha cerca de 340 MB por textura. Continuar?",
+                    "At 8192 each painted texture takes over 750 MB of RAM and adds about 340 MB to the skin. Continue?"),
+                    "PEGASU Studio", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+            if (_session.Position > 0 && MessageBox.Show(L.T("A pintura será refeita na nova resolução e o histórico de desfazer será zerado. Continuar?",
+                    "The painting is redone at the new resolution and the undo history starts over. Continue?"),
+                    "PEGASU Studio", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        }
+        if (_tool == Tool.Cut) FinishCut();
+        CommitDraft();
+        Settings.Current.TextureSize = size;
         Settings.Current.Save();
-        // With nothing painted yet the textures can simply be prepared again.
-        if (_session.Position == 0 && !_session.Unsaved) StartSession(new PaintSession());
-        else MessageBox.Show(L.T("Vale para texturas que você ainda não pintou nesta aba.",
-            "Applies to textures you have not painted in this tab yet."), "PEGASU Studio");
+        try
+        {
+            Mouse.OverrideCursor = Cursors.Wait;
+            _session.Resize(old => CreateDocument(old.TextureName, 0, 0));
+        }
+        finally { Mouse.OverrideCursor = null; }
+        _renderer?.SetSkin(SkinFolder);
+        _redraw = true;
+        FillLayers();
+        FillAdjust();
         DrawOptions();
+    }
+
+    private readonly TextBlock _density = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Brush("#B9CDE4") };
+
+    // How many texture pixels the picture about to be placed gets at this spot.
+    private void ShowDensity(in Hit hit)
+    {
+        if (_tool != Tool.Image || _picture == null) return;
+        var size = _session.Documents.TryGetValue(hit.Mesh.Diffuse!, out var doc)
+            ? Math.Sqrt((double)doc.Width * doc.Height) : Settings.Current.TextureSize;
+        var texel = hit.MetresPerUv / size;
+        if (!(texel > 0)) return;
+        var across = PendingWidth / texel;
+        _density.Text = L.T($"Aqui: {across:0} px na textura (imagem: {_picture.Width} px)",
+            $"Here: {across:0} px on the texture (picture: {_picture.Width} px)");
     }
 
     private string SizeText() => _size < 0.01 ? $"{_size * 1000:0.0} mm" : $"{_size * 100:0.0} cm";
@@ -728,7 +763,7 @@ public partial class CarView
         if (image == null) return null;
         if (width == 0)
         {
-            var scale = Math.Max(1.0, (double)Settings.Current.PaintSize / Math.Max(image.Width, image.Height));
+            var scale = Math.Max(1.0, (double)Settings.Current.TextureSize / Math.Max(image.Width, image.Height));
             width = (int)(image.Width * scale);
             height = (int)(image.Height * scale);
         }

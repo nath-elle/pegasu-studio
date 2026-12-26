@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Title = "PEGASU Studio " + typeof(MainWindow).Assembly.GetName().Version?.ToString(3);
         SourceInitialized += (_, _) => DarkTitleBar();
         LanguageButton.Content = Settings.Current.Language.ToUpperInvariant();
         KeyDown += Shortcuts;

@@ -47,12 +47,12 @@ public static class Ui
     // Icons drawn for PEGASU on a 24x24 grid.
     public static string Icon(Tool tool) => tool switch
     {
-        Tool.Navigate => "M5,2 L5,18 L9,14 L12,21 L15,20 L12,13 L18,13 Z",
+        Tool.Navigate => "M3,21 L3,11 L11,3 L21,3 L21,21 Z M6,11 L12,5.5 L18.5,5.5 L18.5,11 Z M15,15 L18,15", // a car door
         Tool.Brush => "M20,3 L9,14 M7,14 C3,14 4,19 2,21 C7,22 11,20 10,17 C10,15 9,14 7,14 Z",
         Tool.Eraser => "M3,16 L13,5 L21,12 L13,21 L8,21 Z M8,11 L16,18 M13,21 L22,21",
         Tool.Picker => "M14,4 L20,10 M17,7 L7,17 L3,21 L4,16 L14,6 M15,3 C19,0 24,5 21,9",
         Tool.Image => "M3,4 L21,4 L21,20 L3,20 Z M5,18 L10,11 L14,16 L16,13 L19,18 M16,7 L17,8",
-        Tool.Transform => "M12,2 L12,22 M2,12 L22,12 M9,5 L12,2 L15,5 M9,19 L12,22 L15,19 M5,9 L2,12 L5,15 M19,9 L22,12 L19,15",
+        Tool.Transform => "M9,15 L2,15 L2,2 L18,2 L18,9 M4,12 L7.5,7.5 L10,10 M10,9 L10,21 L13.2,18 L15.5,23 L18,22 L15.8,17 L20,17 Z", // pointer over a picture
         Tool.ObjectEraser => "M3,16 L13,5 L21,12 L13,21 L8,21 Z M8,11 L16,18 M2,2 L8,2 L8,8 L2,8 Z",
         Tool.Cut => "M6,3 L16,16 M18,3 L8,16 M6,19 m-3,0 a3,3 0 1 0 6,0 a3,3 0 1 0 -6,0 M18,19 m-3,0 a3,3 0 1 0 6,0 a3,3 0 1 0 -6,0",
         Tool.Rectangle => "M2,6 L22,6 L22,18 L2,18 Z",

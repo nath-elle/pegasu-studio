@@ -24,7 +24,7 @@ public partial class CarView
     private double _size = 0.12, _hardness = 1, _opacity = 1;
     private readonly HashSet<string> _unsupported = new(StringComparer.OrdinalIgnoreCase);
 
-    private readonly record struct Hit(GpuMesh Mesh, Vector3 Point, Vector3 Normal, Vector2 Uv);
+    private readonly record struct Hit(GpuMesh Mesh, Vector3 Point, Vector3 Normal, Vector2 Uv, float MetresPerUv);
 
     private bool Paintable(GpuMesh m) => m.Diffuse != null && m.Kind != 2 && !m.Tiled;
     private bool IsTarget(GpuMesh m) => _isolate ? _chosen.Contains(m) : Paintable(m);
@@ -87,11 +87,18 @@ public partial class CarView
                 var w = 1 - u - v;
                 hit = new Hit(gpu, origin + direction * t,
                     Vector3.Normalize(mesh.Normals[a] * w + mesh.Normals[b] * u + mesh.Normals[c] * v),
-                    mesh.Uvs[a] * w + mesh.Uvs[b] * u + mesh.Uvs[c] * v);
+                    mesh.Uvs[a] * w + mesh.Uvs[b] * u + mesh.Uvs[c] * v,
+                    MetresPerUv(e1, e2, mesh.Uvs[b] - mesh.Uvs[a], mesh.Uvs[c] - mesh.Uvs[a]));
             }
             }
         }
         return hit;
+    }
+
+    private static float MetresPerUv(Vector3 e1, Vector3 e2, Vector2 t1, Vector2 t2)
+    {
+        var area = MathF.Abs(t1.X * t2.Y - t2.X * t1.Y);
+        return area > 1e-12f ? MathF.Sqrt(Vector3.Cross(e1, e2).Length() / area) : 0;
     }
 
     // Upright as seen from the camera, flat against the surface.
@@ -268,7 +275,10 @@ public partial class CarView
         if (_tool == Tool.Transform) return;
         var show = _tool is not (Tool.Navigate or Tool.Picker) && (_tool != Tool.Image || _picture != null)
             && (!_isolate || _chosen.Count > 0);
+        if (_tool == Tool.Cut && _cutBox) show = false; // the rectangle shows itself
         if (show && Raycast(at, IsTarget) is { } hit)
+        {
+            ShowDensity(hit);
             _preview = new BrushPreview
             {
                 Active = true,
@@ -277,6 +287,7 @@ public partial class CarView
                 Picture = _tool == Tool.Image ? _picture : null,
                 Opacity = (float)_opacity
             };
+        }
         else if (!_preview.Active) return;
         else _preview.Active = false;
         _redraw = true;

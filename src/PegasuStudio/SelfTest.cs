@@ -100,6 +100,31 @@ public partial class CarView
             && doc.Composed[2] == 255 && doc.Composed[16 * 15 * 4 + 2] == 0, "no pale edge over tinted paint");
     }
 
+    private static void CheckSharpness(Action<bool, string> check)
+    {
+        // Enlarged: a hard edge stays narrower than plain smoothing would leave it (64 at this point).
+        var step = new byte[] { 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255 };
+        var edge = new Picture("edge", step, new Pixels(4, 1, step));
+        edge.Sample(1.75f / 4, 0.5f, 0.01f, 0.04f, out var b, out _, out _, out var a);
+        check(b < 58 && a == 255, $"enlarged picture stays crisp ({b:0})");
+
+        // Reduced: fine stripes become their average instead of jagged patterns.
+        var stripes = Enumerable.Range(0, 64 * 64 * 4).Select(i => i % 4 == 3 || i / 4 % 2 == 0 ? (byte)255 : (byte)0).ToArray();
+        var fine = new Picture("fine", stripes, new Pixels(64, 64, stripes));
+        fine.Sample(0.31f, 0.5f, 0.2f, 0.2f, out b, out _, out _, out _);
+        check(b > 100 && b < 155, $"reduced picture stays smooth ({b:0})");
+
+        // Shading of a tinted texture does not darken the chosen colour where the paint is lit.
+        var gray = Enumerable.Range(0, 16 * 16 * 4).Select(i => i % 4 == 3 ? (byte)0 : (byte)180).ToArray();
+        var black = Enumerable.Range(0, 4 * 4 * 4).Select(i => i % 4 == 3 ? (byte)255 : (byte)0).ToArray();
+        var doc = new PaintDocument("t", new Pixels(16, 16, gray), new Pixels(4, 4, black), 1);
+        var layer = new Layer();
+        var data = layer.Data["t"] = new byte[16 * 16 * 4];
+        for (var i = 0; i < 16 * 16; i++) (data[i * 4 + 2], data[i * 4 + 3]) = (240, 255);
+        doc.Compose(new Int32Rect(0, 0, 16, 16), new[] { layer });
+        check(doc.Composed[2] == 240, $"colour kept on shaded paint ({doc.Composed[2]})");
+    }
+
     // Imports images, places one on the car and changes it.
     private async Task ObjectTest(string folder, Point centre, Action<bool, string> check)
     {
@@ -199,6 +224,18 @@ public partial class CarView
         Undo();
         check(Yellow(Seen(above)), "cut undone");
 
+        // Cut with a rectangle: drag an area around the lower left of the picture.
+        SetTool(Tool.Cut);
+        _cutBox = true;
+        check(PaintDown(left + new System.Windows.Vector(-0.05 * pixels, -0.05 * pixels)), "rectangle starts");
+        PaintMove(left + new System.Windows.Vector(0.05 * pixels, 0.05 * pixels));
+        PaintUp();
+        FinishCut();
+        _cutBox = false;
+        check(Yellow(Seen(left)) && !Yellow(Seen(above)), "only the rectangle stays");
+        Undo();
+        check(Yellow(Seen(above)), "rectangle undone");
+
         // Object eraser: takes away from the object only.
         SetTool(Tool.ObjectEraser);
         PaintDown(left);
@@ -254,6 +291,10 @@ public partial class CarView
         for (var i = 0; i < 100 && _model == null; i++) await Wait(100);
         await Wait(1500);
         Check(_model != null && _renderer != null, "model loaded and renderer created: " + Busy.Text);
+        Check(Settings.Current.TextureSize == 4096 && _panels["view2d"].State.Open && _panels["parts"].State.Open,
+            "standard resolution and window layout");
+        Settings.Current.TextureSize = 2048; // the checks below were written for this size
+        CheckSharpness(Check);
 
         var centre = new Point(Stage.ActualWidth * 0.45, Stage.ActualHeight * 0.5);
         Check(Raycast(centre, _ => true) != null, "ray hits the model");
@@ -330,7 +371,16 @@ public partial class CarView
         Check(LoadProject(project) && _session.Layers.Count == layers && _session.Layers.Sum(l => l.Objects.Count) == objects,
             "project reopened with its objects");
         Check(_session.Layers.SelectMany(l => l.Objects).Any(o => o.Mask != null), "erased parts reopened");
-        foreach (var size in new[] { 1024, 2048 }) SetResolution(size);
+        // A higher resolution keeps everything that was painted and draws the objects again.
+        Color[] Probe() => Enumerable.Range(0, 9).Select(i => Raycast(centre + new System.Windows.Vector((i % 3 - 1) * 50, (i / 3 - 1) * 50), IsTarget)!.Value)
+            .Select(h => _session.Documents[h.Mesh.Diffuse!].Sample(h.Uv)).ToArray();
+        var seen = Probe();
+        SetResolution(4096);
+        var sharper = Probe();
+        var same = seen.Zip(sharper).Count(p => Math.Abs(p.First.R - p.Second.R) + Math.Abs(p.First.G - p.Second.G) + Math.Abs(p.First.B - p.Second.B) < 40);
+        Check(_session.Documents.Values.All(d => d.Width == 4096) && same >= 8, $"resolution raised keeping the painting ({same}/9)");
+        SetResolution(2048);
+        Check(_session.Documents.Values.All(d => d.Width == 2048), "resolution lowered");
         ResetLayout();
         ApplyLanguage();
         await Wait();

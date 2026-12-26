@@ -103,6 +103,8 @@ float4 PS(V i) : SV_Target
     float u = dot(d, Right.xyz) / max(Right.w, 1e-5) * 0.5 + 0.5;
     if (Color.r > 0.5 && Normal.w > 2.5) u = 1 - u;
     float4 sticker = Sticker.Sample(Edge, float2(u, 0.5 - dot(d, Up.xyz) / max(Up.w, 1e-5) * 0.5));
+    // The preview gets the same material darkening as the painted result.
+    if (Extra.z < 0.5) sticker.rgb *= Flags.z;
     if (Extra.w > 0.5)
     {
         float s = Shape(dot(d, Right.xyz), dot(d, Up.xyz), Right.w, Up.w, (int)Normal.w);
@@ -204,7 +206,8 @@ float4 PS(V i) : SV_Target
             AddressU = TextureAddressMode.Wrap,
             AddressV = TextureAddressMode.Wrap,
             AddressW = TextureAddressMode.Wrap,
-            MaxAnisotropy = 8,
+            MaxAnisotropy = 16,
+            MipLODBias = -0.25f, // a touch sharper at a distance
             ComparisonFunc = ComparisonFunction.Never,
             MaxLOD = float.MaxValue
         });

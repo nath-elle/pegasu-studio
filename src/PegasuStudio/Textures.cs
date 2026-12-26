@@ -200,6 +200,48 @@ public sealed record Pixels(int Width, int Height, byte[] Data)
         return new Pixels(width, height, o);
     }
 
+    /// <summary>Resize of a paint layer: colour weighted by alpha, so edges get no dark fringe.</summary>
+    public Pixels ResizePaint(int width, int height)
+    {
+        var from = this;
+        while (from.Width >= width * 2 && from.Height >= height * 2) from = ImageFiles.Half(from);
+        if (from.Width == width && from.Height == height) return from;
+        var o = new byte[width * height * 4];
+        System.Threading.Tasks.Parallel.For(0, height, y =>
+        {
+            var fy = Math.Clamp((y + 0.5f) * from.Height / height - 0.5f, 0, from.Height - 1);
+            int y0 = (int)fy, y1 = Math.Min(y0 + 1, from.Height - 1);
+            var ty = fy - y0;
+            for (var x = 0; x < width; x++)
+            {
+                var fx = Math.Clamp((x + 0.5f) * from.Width / width - 0.5f, 0, from.Width - 1);
+                int x0 = (int)fx, x1 = Math.Min(x0 + 1, from.Width - 1);
+                var tx = fx - x0;
+                float b = 0, g = 0, r = 0, a = 0;
+                void Add(int px, int py, float weight)
+                {
+                    var at = (py * from.Width + px) * 4;
+                    var alpha = from.Data[at + 3] * weight;
+                    b += from.Data[at] * alpha;
+                    g += from.Data[at + 1] * alpha;
+                    r += from.Data[at + 2] * alpha;
+                    a += alpha;
+                }
+                Add(x0, y0, (1 - tx) * (1 - ty));
+                Add(x1, y0, tx * (1 - ty));
+                Add(x0, y1, (1 - tx) * ty);
+                Add(x1, y1, tx * ty);
+                if (a <= 0) continue;
+                var to = (y * width + x) * 4;
+                o[to] = (byte)(b / a + 0.5f);
+                o[to + 1] = (byte)(g / a + 0.5f);
+                o[to + 2] = (byte)(r / a + 0.5f);
+                o[to + 3] = (byte)(a + 0.5f);
+            }
+        });
+        return new Pixels(width, height, o);
+    }
+
     /// <summary>Format name for the part inspector.</summary>
     public static string Describe(byte[] f)
     {
