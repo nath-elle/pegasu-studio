@@ -8,13 +8,15 @@ using System.Windows.Media;
 
 namespace PegasuStudio;
 
-public enum Tool { Navigate, Brush, Eraser, Picker, Rectangle, Square, Triangle, Circle }
+public enum Tool { Navigate, Brush, Eraser, Picker, Rectangle, Square, Triangle, Circle, Image, Transform }
 
 /// <summary>A brush mark or shape placed on the car surface.</summary>
 public readonly record struct Stamp(Vector3 Center, Vector3 Normal, Vector3 Right, Vector3 Up,
     Tool Shape, float HalfWidth, float HalfHeight)
 {
     public float Depth => MathF.Max(HalfWidth, HalfHeight) * 0.6f + 0.02f;
+
+    public float Reach => MathF.Sqrt(HalfWidth * HalfWidth + HalfHeight * HalfHeight);
 
     public float Distance(float x, float y)
     {
@@ -23,6 +25,7 @@ public readonly record struct Stamp(Vector3 Center, Vector3 Normal, Vector3 Righ
         {
             case Tool.Rectangle:
             case Tool.Square:
+            case Tool.Image:
                 return MathF.Max(MathF.Abs(x) - hw, MathF.Abs(y) - hh);
             case Tool.Triangle:
                 var length = MathF.Sqrt(4 * hh * hh + hw * hw);
@@ -33,6 +36,41 @@ public readonly record struct Stamp(Vector3 Center, Vector3 Normal, Vector3 Righ
     }
 }
 
+/// <summary>A shape or image placed on the car that can still be moved, resized and turned.</summary>
+public sealed record Decal
+{
+    public string Name { get; init; } = "";
+    public bool Visible { get; init; } = true;
+    public float Opacity { get; init; } = 1;
+    public Tool Shape { get; init; }
+    public string? Asset { get; init; }          // library image, for Tool.Image
+    public uint Color { get; init; }             // for shapes
+    public Vector3 Center { get; init; }
+    public Vector3 Normal { get; init; }
+    public Vector3 Up { get; init; }             // before turning
+    public float Angle { get; init; }            // radians
+    public float Width { get; init; }            // metres
+    public float Height { get; init; }
+    public bool Flip { get; init; }
+    public IReadOnlyList<int>? Parts { get; init; } // only these parts of the car
+
+    public Stamp ToStamp()
+    {
+        var up = Up;
+        var right = Vector3.Normalize(Vector3.Cross(up, Normal));
+        if (Angle != 0)
+        {
+            var turn = Quaternion.CreateFromAxisAngle(Normal, Angle);
+            up = Vector3.Transform(up, turn);
+            right = Vector3.Transform(right, turn);
+        }
+        return new Stamp(Center, Normal, right, up, Shape, Width / 2, Height / 2);
+    }
+}
+
+/// <summary>Where a decal lands: one texture, the parts that use it and the picture, if any.</summary>
+public readonly record struct DecalTarget(PaintDocument Document, IReadOnlyList<GpuMesh> Meshes, Picture? Picture);
+
 /// <summary>One layer covers the whole car: it holds pixels for each texture it touched.</summary>
 public sealed class Layer
 {
@@ -42,6 +80,13 @@ public sealed class Layer
     public Tool Icon = Tool.Brush;
     public uint Color = 0xFF808080;
     public readonly Dictionary<string, byte[]> Data = new(StringComparer.OrdinalIgnoreCase); // straight-alpha BGRA
+
+    // Objects are kept as they are; their pixels are drawn again whenever one changes.
+    public readonly List<Decal> Objects = new();
+    public readonly Dictionary<string, byte[]> Raster = new(StringComparer.OrdinalIgnoreCase);
+    public readonly Dictionary<string, HashSet<int>> RasterTiles = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool Has(string texture) => Data.ContainsKey(texture) || Raster.ContainsKey(texture);
 }
 
 /// <summary>One texture of the car being painted.</summary>
@@ -55,6 +100,7 @@ public sealed class PaintDocument
     public readonly Pixels? Detail;
     public readonly float Tiling;
     public bool Changed;
+    public int Version; // counts changes, for the 2D view
     private readonly HashSet<int> _pending = new();
     // A painted tinted texture is saved with its colour fixed in: see Row.
     private bool _baked;
@@ -110,6 +156,7 @@ public sealed class PaintDocument
     {
         if (area.Width <= 0 || area.Height <= 0) return;
         var active = Visible(layers);
+        Version++;
         if (Rebake(active)) area = new Int32Rect(0, 0, Width, Height);
         if (area.Width * area.Height > 20000) Parallel.For(area.Y, area.Y + area.Height, y => Row(y, area, active));
         else for (var y = area.Y; y < area.Y + area.Height; y++) Row(y, area, active);
@@ -121,6 +168,7 @@ public sealed class PaintDocument
     public void Compose(IReadOnlyCollection<int> tiles, IReadOnlyList<Layer> layers)
     {
         var active = Visible(layers);
+        Version++;
         if (Rebake(active)) tiles = Enumerable.Range(0, Columns * Rows).ToArray();
         Parallel.ForEach(tiles, tile =>
         {
@@ -139,9 +187,18 @@ public sealed class PaintDocument
         return true;
     }
 
-    private (byte[] Data, float Opacity)[] Visible(IReadOnlyList<Layer> layers) =>
-        layers.Where(l => l.Visible && l.Opacity > 0 && l.Data.ContainsKey(TextureName))
-            .Select(l => (l.Data[TextureName], (float)l.Opacity)).ToArray();
+    // The brush pixels of each layer, with its objects on top.
+    private (byte[] Data, float Opacity)[] Visible(IReadOnlyList<Layer> layers)
+    {
+        var result = new List<(byte[], float)>();
+        foreach (var layer in layers)
+        {
+            if (!layer.Visible || layer.Opacity <= 0) continue;
+            if (layer.Data.TryGetValue(TextureName, out var brush)) result.Add((brush, (float)layer.Opacity));
+            if (layer.Raster.TryGetValue(TextureName, out var objects)) result.Add((objects, (float)layer.Opacity));
+        }
+        return result.ToArray();
+    }
 
     private void Row(int y, Int32Rect area, (byte[] Data, float Opacity)[] layers)
     {
@@ -512,7 +569,7 @@ public sealed class PaintSession
     public void Recompose(Layer? only = null)
     {
         foreach (var doc in Documents.Values)
-            if (only == null || only.Data.ContainsKey(doc.TextureName))
+            if (only == null || only.Has(doc.TextureName))
                 doc.Compose(new Int32Rect(0, 0, doc.Width, doc.Height), Layers);
     }
 
@@ -541,6 +598,212 @@ public sealed class PaintSession
         void Swap(int a, int b) { (Layers[a], Layers[b]) = (Layers[b], Layers[a]); Active = b; Recompose(Layers[b]); }
         Swap(from, to);
         Add(label, () => Swap(to, from), () => Swap(from, to));
+    }
+
+    // ---------- objects ----------
+
+    /// <summary>Finds the textures and parts an object covers.</summary>
+    public Func<Decal, IEnumerable<DecalTarget>>? Resolve;
+
+    /// <summary>Draws the objects of a layer again.</summary>
+    public void Refresh(Layer layer)
+    {
+        var dirty = new Dictionary<PaintDocument, HashSet<int>>();
+        HashSet<int> Dirty(PaintDocument doc) => dirty.TryGetValue(doc, out var set) ? set : dirty[doc] = new HashSet<int>();
+
+        foreach (var (name, tiles) in layer.RasterTiles)
+        {
+            if (!Documents.TryGetValue(name, out var doc) || !layer.Raster.TryGetValue(name, out var raster)) continue;
+            foreach (var tile in tiles)
+            {
+                var r = doc.TileRect(tile);
+                for (var y = r.Y; y < r.Y + r.Height; y++) Array.Clear(raster, (y * doc.Width + r.X) * 4, r.Width * 4);
+                Dirty(doc).Add(tile);
+            }
+            tiles.Clear();
+        }
+
+        foreach (var decal in layer.Objects)
+        {
+            if (!decal.Visible || Resolve == null) continue;
+            foreach (var target in Resolve(decal))
+            {
+                var doc = target.Document;
+                var pixels = Rasterize(decal, target);
+                if (pixels.Count == 0) continue;
+                if (!layer.Raster.TryGetValue(doc.TextureName, out var raster))
+                    layer.Raster[doc.TextureName] = raster = new byte[doc.Width * doc.Height * 4];
+                if (!layer.RasterTiles.TryGetValue(doc.TextureName, out var used))
+                    layer.RasterTiles[doc.TextureName] = used = new HashSet<int>();
+                foreach (var (index, tile) in pixels)
+                {
+                    Composite(raster, doc, index, tile);
+                    used.Add(index);
+                    Dirty(doc).Add(index);
+                }
+            }
+        }
+
+        foreach (var name in layer.RasterTiles.Where(p => p.Value.Count == 0).Select(p => p.Key).ToList())
+        {
+            layer.RasterTiles.Remove(name);
+            layer.Raster.Remove(name);
+        }
+        foreach (var (doc, tiles) in dirty)
+        {
+            doc.Changed = true;
+            doc.Compose(tiles, Layers);
+        }
+    }
+
+    // The object alone, in tiles of straight-alpha BGRA. Where UV seams overlap, the strongest value wins.
+    private static Dictionary<int, byte[]> Rasterize(Decal decal, DecalTarget target)
+    {
+        const int tile = PaintDocument.Tile, block = 16;
+        var doc = target.Document;
+        var picture = target.Picture;
+        var s = decal.ToStamp();
+        var reach = s.Reach;
+        var low = s.Center - new Vector3(reach);
+        var high = s.Center + new Vector3(reach);
+        var result = new Dictionary<int, byte[]>();
+        int width = doc.Width, height = doc.Height;
+        var colour = new Vector3(decal.Color & 255, (decal.Color >> 8) & 255, (decal.Color >> 16) & 255); // B, G, R
+        byte[] store = Array.Empty<byte>();
+        var current = -1;
+
+        static bool Apart(Vector3 aLow, Vector3 aHigh, Vector3 bLow, Vector3 bHigh) =>
+            aHigh.X < bLow.X || aLow.X > bHigh.X || aHigh.Y < bLow.Y || aLow.Y > bHigh.Y || aHigh.Z < bLow.Z || aLow.Z > bHigh.Z;
+
+        foreach (var gpu in target.Meshes)
+        {
+            if (Apart(gpu.Min, gpu.Max, low, high)) continue;
+            var mesh = gpu.Mesh;
+            foreach (var chunk in gpu.Chunks)
+            {
+                if (Apart(chunk.Min, chunk.Max, low, high)) continue;
+                for (var i = chunk.Start; i < chunk.End; i += 3)
+                {
+                    int ia = mesh.Indices[i], ib = mesh.Indices[i + 1], ic = mesh.Indices[i + 2];
+                    Vector3 pa = mesh.Positions[ia], pb = mesh.Positions[ib], pc = mesh.Positions[ic];
+                    if (Apart(Vector3.Min(pa, Vector3.Min(pb, pc)), Vector3.Max(pa, Vector3.Max(pb, pc)), low, high)) continue;
+                    if (Vector3.Dot(Vector3.Normalize(mesh.Normals[ia] + mesh.Normals[ib] + mesh.Normals[ic]), s.Normal) < 0.15f) continue;
+
+                    var size = new Vector2(width, height);
+                    Vector2 a = mesh.Uvs[ia] * size, b = mesh.Uvs[ib] * size, c = mesh.Uvs[ic] * size;
+                    var area = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
+                    if (MathF.Abs(area) < 1e-6f) continue;
+                    var texel = MathF.Max(MathF.Sqrt(Vector3.Cross(pb - pa, pc - pa).Length() / MathF.Abs(area)), 1e-6f);
+                    var perU = ((pb - pa) * (c.Y - a.Y) - (pc - pa) * (b.Y - a.Y)) / area;
+                    var perV = ((pc - pa) * (b.X - a.X) - (pb - pa) * (c.X - a.X)) / area;
+                    var stretch = MathF.Sqrt(perU.LengthSquared() + perV.LengthSquared());
+                    // Which smaller copy of the picture matches the size of one texel.
+                    var lod = picture == null ? 0 : MathF.Log2(MathF.Max(1, texel / MathF.Max(1e-6f, decal.Height / picture.Height)));
+
+                    int left = (int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X))) - 1;
+                    int right = (int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X))) + 1;
+                    int top = (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y))) - 1;
+                    int bottom = (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y))) + 1;
+                    if (right - left > width * 2 || bottom - top > height * 2) continue;
+
+                    var ea = -Vector2.Distance(b, c) / MathF.Abs(area);
+                    var eb = -Vector2.Distance(c, a) / MathF.Abs(area);
+                    var ec = -Vector2.Distance(a, b) / MathF.Abs(area);
+
+                    for (var by = top; by <= bottom; by += block)
+                    for (var bx = left; bx <= right; bx += block)
+                    {
+                        var centre = pa + perU * (bx + block / 2f - a.X) + perV * (by + block / 2f - a.Y);
+                        if (Vector3.Distance(centre, s.Center) > reach + stretch * block * 0.75f) continue;
+
+                        for (var y = by; y < by + block && y <= bottom; y++)
+                        for (var x = bx; x < bx + block && x <= right; x++)
+                        {
+                            float px = x + 0.5f, py = y + 0.5f;
+                            var wa = ((b.X - px) * (c.Y - py) - (c.X - px) * (b.Y - py)) / area;
+                            var wb = ((c.X - px) * (a.Y - py) - (a.X - px) * (c.Y - py)) / area;
+                            var wc = 1 - wa - wb;
+                            if (wa < ea || wb < eb || wc < ec) continue;
+                            var d = pa * wa + pb * wb + pc * wc - s.Center;
+                            if (MathF.Abs(Vector3.Dot(d, s.Normal)) > s.Depth) continue;
+                            float lx = Vector3.Dot(d, s.Right), ly = Vector3.Dot(d, s.Up);
+                            var cover = MathF.Min(0.5f - s.Distance(lx, ly) / texel, 1);
+                            if (cover <= 0) continue;
+
+                            var alpha = cover * decal.Opacity;
+                            var paint = colour;
+                            if (picture != null)
+                            {
+                                var u = lx / (2 * s.HalfWidth) + 0.5f;
+                                picture.Sample(decal.Flip ? 1 - u : u, 0.5f - ly / (2 * s.HalfHeight), lod,
+                                    out var sb, out var sg, out var sr, out var sa);
+                                paint = new Vector3(sb, sg, sr);
+                                alpha *= sa / 255f;
+                            }
+                            var value = (byte)(alpha * 255 + 0.5f);
+                            if (value == 0) continue;
+
+                            int tx = PaintDocument.Wrap(x, width), ty = PaintDocument.Wrap(y, height);
+                            var index = ty / tile * doc.Columns + tx / tile;
+                            if (index != current)
+                            {
+                                if (!result.TryGetValue(index, out var found)) result[index] = found = new byte[tile * tile * 4];
+                                store = found;
+                                current = index;
+                            }
+                            var at = (ty % tile * tile + tx % tile) * 4;
+                            if (value <= store[at + 3]) continue;
+                            store[at] = (byte)(paint.X + 0.5f);
+                            store[at + 1] = (byte)(paint.Y + 0.5f);
+                            store[at + 2] = (byte)(paint.Z + 0.5f);
+                            store[at + 3] = value;
+                        }
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    private static void Composite(byte[] raster, PaintDocument doc, int index, byte[] tile)
+    {
+        var r = doc.TileRect(index);
+        for (var y = 0; y < r.Height; y++)
+        for (var x = 0; x < r.Width; x++)
+        {
+            var from = (y * PaintDocument.Tile + x) * 4;
+            if (tile[from + 3] == 0) continue;
+            var to = ((r.Y + y) * doc.Width + r.X + x) * 4;
+            var top = tile[from + 3] / 255f;
+            var under = raster[to + 3] / 255f * (1 - top);
+            var result = top + under;
+            for (var k = 0; k < 3; k++) raster[to + k] = (byte)((tile[from + k] * top + raster[to + k] * under) / result + 0.5f);
+            raster[to + 3] = (byte)(result * 255 + 0.5f);
+        }
+    }
+
+    /// <summary>Replaces the objects of a layer, as one history step.</summary>
+    public void SetObjects(Layer layer, IEnumerable<Decal> next, string label)
+    {
+        var after = next.ToList();
+        var before = layer.Objects.ToList();
+        void Set(List<Decal> list)
+        {
+            layer.Objects.Clear();
+            layer.Objects.AddRange(list);
+            Refresh(layer);
+        }
+        Set(after);
+        Add(label, () => Set(before), () => Set(after));
+    }
+
+    /// <summary>A new layer that arrives with objects in it.</summary>
+    public void AddObjectLayer(Layer layer, string label)
+    {
+        var at = Active + 1;
+        void Do() { Layers.Insert(at, layer); Active = at; Refresh(layer); }
+        Do();
+        Add(label, () => { Layers.Remove(layer); Active = Math.Max(0, at - 1); Recompose(layer); }, Do);
     }
 
     private void Add(string label, Action undo, Action redo)

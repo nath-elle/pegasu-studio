@@ -149,6 +149,7 @@ public partial class CarView : UserControl
         _lastFrame = now;
         if (_moving) Walk();
         FlushStroke();
+        if (_tool == Tool.Transform) _preview = SelectionPreview();
 
         if (_redraw && _renderer != null)
         {

@@ -52,16 +52,33 @@ public partial class CarView
             _session.Unsaved = _changedSinceAutosave = _redraw = true;
         });
         _wheel.Picked += FromWheel;
+        _colorBody.SizeChanged += (_, _) => ArrangeColor();
         _hex.KeyDown += (_, e) => { if (e.Key == Key.Enter) FromHex(); };
         _hex.LostFocus += (_, _) => FromHex();
         _layerName.KeyDown += (_, e) => { if (e.Key == Key.Enter) Rename(); };
         _layerName.LostFocus += (_, _) => Rename();
         _layerList.SelectionChanged += (_, _) =>
         {
-            if (_filling || _layerList.SelectedIndex < 0) return;
-            PaintUp();
-            _session.Active = _session.Layers.Count - 1 - _layerList.SelectedIndex;
-            FillLayers();
+            if (_filling || _layerList.SelectedItem is not ListBoxItem item) return;
+            var tag = item.Tag;
+            // Later, because the list is rebuilt and must not change while it reports a selection.
+            Dispatcher.BeginInvoke(() =>
+            {
+                PaintUp();
+                if (tag is ValueTuple<Layer, int> (var layer, var index) && _session.Layers.Contains(layer))
+                {
+                    if (_tool != Tool.Transform) SetTool(Tool.Transform);
+                    Select(layer, index);
+                }
+                else if (tag is Layer only && _session.Layers.Contains(only))
+                {
+                    _session.Active = _session.Layers.IndexOf(only);
+                    _selectedLayer = null;
+                    _redraw = true;
+                    FillLayers();
+                    FillAdjust();
+                }
+            });
         };
         _historyList.SelectionChanged += (_, _) =>
         {
@@ -69,6 +86,10 @@ public partial class CarView
         };
         Stage.LostMouseCapture += (_, _) => PaintUp();
         PreviewKeyDown += Shortcut;
+        _session.Resolve = Resolve;
+        SetupObjects();
+        SetupDrop();
+        SetupView2D();
         _autosave.Tick += (_, _) => Autosave();
         _autosave.Start();
 
@@ -82,6 +103,8 @@ public partial class CarView
     public void Shutdown()
     {
         _autosave.Stop();
+        _settle.Stop();
+        _flatTimer.Stop();
         CompositionTarget.Rendering -= Frame;
         Settings.Current.Save();
         _renderer?.Dispose();
@@ -93,13 +116,15 @@ public partial class CarView
 
     // ---------- layout ----------
 
-    private static readonly string[] PanelIds = { "color", "layers", "shapes", "parts", "history", "skin" };
+    private static readonly string[] PanelIds = { "color", "layers", "assets", "adjust", "view2d", "parts", "history", "skin" };
 
     private string PanelName(string id) => id switch
     {
         "color" => L.T("Cor", "Colour"),
         "layers" => L.T("Camadas", "Layers"),
-        "shapes" => L.T("Formas", "Shapes"),
+        "assets" => L.T("Inventário", "Assets"),
+        "adjust" => L.T("Ajustes", "Adjust"),
+        "view2d" => L.T("Textura 2D", "2D texture"),
         "parts" => L.T("Peças", "Parts"),
         "history" => L.T("Histórico", "History"),
         _ => L.T("Salvar skin", "Save skin")
@@ -109,15 +134,16 @@ public partial class CarView
     {
         "color" => new PanelState { X = -252, Y = 8, Width = 230, Height = 350 },
         "layers" => new PanelState { X = -252, Y = 372, Width = 244, Height = 300 },
-        "shapes" => new PanelState { X = 250, Y = -108, Width = 310, Height = 100 },
+        "assets" => new PanelState { X = 8, Y = -288, Width = 340, Height = 280 },
+        "adjust" => new PanelState { X = -512, Y = 8, Width = 250, Height = 390, Open = false },
+        "view2d" => new PanelState { X = 8, Y = 8, Width = 420, Height = 440, Open = false },
         "parts" => new PanelState { X = 8, Y = 8, Width = 220, Height = 260, Open = false },
         "history" => new PanelState { X = 8, Y = 280, Width = 220, Height = 260, Open = false },
         _ => new PanelState { X = -512, Y = 8, Width = 250, Height = 520, Open = false }
     };
 
-    private readonly StackPanel _colorBody = new() { Width = 206 };
+    private readonly Grid _colorBody = new();
     private readonly DockPanel _layersBody = new();
-    private readonly WrapPanel _shapesBody = new();
     private readonly DockPanel _partsBody = new();
     private readonly DockPanel _historyBody = new();
     private readonly StackPanel _skinBody = new();
@@ -128,11 +154,11 @@ public partial class CarView
         {
             UIElement content = id switch
             {
-                "color" => new Viewbox { Child = _colorBody }, "layers" => _layersBody, "shapes" => _shapesBody,
-                "parts" => _partsBody, "history" => _historyBody, _ => _skinBody
+                "color" => _colorBody, "layers" => _layersBody, "assets" => _assetsBody, "adjust" => _adjustBody,
+                "view2d" => _viewBody, "parts" => _partsBody, "history" => _historyBody, _ => _skinBody
             };
             _panels[id] = new FloatPanel(Panels, id, Default(id), content,
-                id is "color" or "shapes" ? PanelFit.Content : id == "skin" ? PanelFit.Scroll : PanelFit.Fill);
+                id is "skin" or "adjust" ? PanelFit.Scroll : PanelFit.Fill);
         }
     }
 
@@ -146,7 +172,9 @@ public partial class CarView
         DrawOptions();
         DrawColorPanel();
         DrawLayersPanel();
-        DrawShapes();
+        DrawAssetsPanel();
+        DrawAdjustPanel();
+        DrawViewPanel();
         DrawPartsPanel();
         DrawHistoryPanel();
         DrawSkinPanel();
@@ -209,7 +237,7 @@ public partial class CarView
         _panels.Clear();
         Settings.Current.Panels.Clear();
         Detach(_colorBody);
-        foreach (var body in new Panel[] { _layersBody, _shapesBody, _partsBody, _historyBody, _skinBody })
+        foreach (var body in new Panel[] { _layersBody, _assetsBody, _adjustBody, _viewBody, _partsBody, _historyBody, _skinBody })
             Detach(body);
         BuildPanels();
         ApplyLanguage();
@@ -220,12 +248,12 @@ public partial class CarView
     {
         if (element.Parent is ContentControl c) c.Content = null;
         else if (element.Parent is Decorator d) d.Child = null;
-        else if (element.Parent is Viewbox v) v.Child = null;
+        else if (element.Parent is Panel p) p.Children.Remove(element);
     }
 
     private void ShowHelp() => MessageBox.Show(L.T(
-        "Pintar / escolher peça: botão esquerdo\nGirar: botão direito\nArrastar a câmera: botão do meio\nVoar: W A S D Q E (Shift rápido, Ctrl devagar)\nRecentrar: R ou duplo clique no vazio\n1ª/3ª pessoa: V\n\nPincel: B   Borracha: X   Conta-gotas: I   Selecionar peça: P\nTamanho: Ctrl+scroll ou [ ]\nLargura da forma: Shift+scroll\nGirar a forma: Alt+scroll\nZoom (FOV): Ctrl+scroll com a ferramenta Selecionar peça\nDesfazer / refazer: Ctrl+Z / Ctrl+Y",
-        "Paint / choose part: left button\nRotate: right button\nPan: middle button\nFly: W A S D Q E (Shift fast, Ctrl slow)\nRecentre: R or double click on empty space\n1st/3rd person: V\n\nBrush: B   Eraser: X   Picker: I   Select part: P\nSize: Ctrl+scroll or [ ]\nShape width: Shift+scroll\nRotate shape: Alt+scroll\nZoom (FOV): Ctrl+scroll with the Select part tool\nUndo / redo: Ctrl+Z / Ctrl+Y"), "PEGASU Studio");
+        "Pintar / escolher peça: botão esquerdo\nGirar: botão direito\nArrastar a câmera: botão do meio\nVoar: W A S D Q E (Shift rápido, Ctrl devagar)\nRecentrar: R ou duplo clique no vazio\n1ª/3ª pessoa: V\n\nPincel: B   Borracha: X   Conta-gotas: I   Selecionar peça: P\nTamanho: Ctrl+scroll ou [ ]\nLargura da forma: Shift+scroll\nGirar a forma: Alt+scroll\nAjustar objeto: T (arraste para mover; setas para ajuste fino; Delete; Ctrl+D duplica)\nZoom (FOV): Ctrl+scroll com a ferramenta Selecionar peça\nDesfazer / refazer: Ctrl+Z / Ctrl+Y",
+        "Paint / choose part: left button\nRotate: right button\nPan: middle button\nFly: W A S D Q E (Shift fast, Ctrl slow)\nRecentre: R or double click on empty space\n1st/3rd person: V\n\nBrush: B   Eraser: X   Picker: I   Select part: P\nSize: Ctrl+scroll or [ ]\nShape width: Shift+scroll\nRotate shape: Alt+scroll\nAdjust object: T (drag to move; arrows nudge; Delete; Ctrl+D duplicates)\nZoom (FOV): Ctrl+scroll with the Select part tool\nUndo / redo: Ctrl+Z / Ctrl+Y"), "PEGASU Studio");
 
     private void ToggleCamera()
     {
@@ -239,6 +267,8 @@ public partial class CarView
         Tool.Brush => L.T("Pincel", "Brush"),
         Tool.Eraser => L.T("Borracha", "Eraser"),
         Tool.Picker => L.T("Conta-gotas", "Picker"),
+        Tool.Image => L.T("Imagem", "Image"),
+        Tool.Transform => L.T("Ajustar objeto", "Adjust object"),
         Tool.Rectangle => L.T("Retângulo", "Rectangle"),
         Tool.Square => L.T("Quadrado", "Square"),
         Tool.Triangle => L.T("Triângulo", "Triangle"),
@@ -255,34 +285,20 @@ public partial class CarView
         _redraw = true;
         DrawToolbar();
         DrawOptions();
-        DrawShapes();
+        if (_shapesTab) FillShapes();
+        FillAdjust();
     }
 
     private void DrawToolbar()
     {
         Toolbar.Children.Clear();
-        // Shapes live in their own panel.
-        foreach (var tool in new[] { Tool.Navigate, Tool.Brush, Tool.Eraser, Tool.Picker })
+        // Shapes and images live in the inventory.
+        foreach (var tool in new[] { Tool.Navigate, Tool.Transform, Tool.Brush, Tool.Eraser, Tool.Picker })
         {
             var button = Ui.Button(Ui.Shape(Ui.Icon(tool), Ui.Brush("#EAF4FF")), () => SetTool(tool), tool == _tool, ToolName(tool));
             button.Padding = new Thickness(8);
             button.Margin = new Thickness(0, 0, 0, 3);
             Toolbar.Children.Add(button);
-        }
-    }
-
-    private void DrawShapes()
-    {
-        _shapesBody.Children.Clear();
-        foreach (var tool in new[] { Tool.Rectangle, Tool.Square, Tool.Triangle, Tool.Circle })
-        {
-            var tile = new StackPanel { Width = 48 };
-            tile.Children.Add(Ui.Shape(Ui.Icon(tool), Ui.Brush("#EAF4FF"), 24));
-            var label = Ui.Label(ToolName(tool));
-            label.HorizontalAlignment = HorizontalAlignment.Center;
-            label.FontSize = 9;
-            tile.Children.Add(label);
-            _shapesBody.Children.Add(Ui.Button(tile, () => SetTool(tool), tool == _tool));
         }
     }
 
@@ -294,7 +310,7 @@ public partial class CarView
         _sizeText = null;
         Options.Children.Add(Ui.Group(ToolName(_tool).ToUpperInvariant()));
 
-        if (_tool is not (Tool.Navigate or Tool.Picker))
+        if (_tool is not (Tool.Navigate or Tool.Picker or Tool.Transform))
         {
             // Logarithmic: fine control from 1 mm to 2 m.
             _sizeSlider = Ui.Slider(0, 1, Math.Log(_size / 0.001) / Math.Log(2000), t => SetSize(0.001 * Math.Pow(2000, t), false), 130);
@@ -305,11 +321,11 @@ public partial class CarView
             if (_tool is Tool.Brush or Tool.Eraser)
                 Options.Children.Add(Ui.Group(L.T("Dureza", "Hardness"), Ui.Slider(0, 1, _hardness, v => _hardness = v, 80)));
             Options.Children.Add(Ui.Group(L.T("Opacidade", "Opacity"), Ui.Slider(0.02, 1, _opacity, v => _opacity = v, 80)));
-            if (_tool >= Tool.Rectangle)
-                Options.Children.Add(Ui.Group("", Ui.Button(L.T("Cada forma em nova camada", "New layer per shape"),
+            if (IsStamp(_tool))
+                Options.Children.Add(Ui.Group("", Ui.Button(L.T("Cada objeto em nova camada", "New layer per object"),
                     () => { _shapeLayer = !_shapeLayer; DrawOptions(); }, _shapeLayer)));
         }
-        if (_tool != Tool.Picker)
+        if (_tool is not (Tool.Picker or Tool.Transform))
         {
             var parts = new List<UIElement>
             {
@@ -320,7 +336,7 @@ public partial class CarView
             else if (_isolate) parts.Add(Ui.Label(L.T("  clique numa peça", "  click a part")));
             Options.Children.Add(Ui.Group(L.T("Peças", "Parts"), parts.ToArray()));
         }
-        if (_tool == Tool.Navigate) return;
+        if (_tool is Tool.Navigate or Tool.Transform) return;
 
         Options.Children.Add(Ui.Group("", Ui.Menu(L.T($"Textura {Settings.Current.PaintSize} px  ▾", $"Texture {Settings.Current.PaintSize} px  ▾"), () =>
             new[] { 1024, 2048, 4096, 8192 }.Select(size => (
@@ -354,6 +370,7 @@ public partial class CarView
     private void SetSize(double size, bool moveSlider = true)
     {
         _size = Math.Clamp(size, 0.001, 2);
+        FillAdjust();
         if (_sizeText != null) _sizeText.Text = SizeText();
         if (moveSlider && _sizeSlider != null) _sizeSlider.Value = Math.Log(_size / 0.001) / Math.Log(2000);
     }
@@ -389,21 +406,50 @@ public partial class CarView
 
     // ---------- colour ----------
 
+    private readonly StackPanel _colorControls = new();
+
     private void DrawColorPanel()
     {
         _colorBody.Children.Clear();
-        Detach(_wheel);
-        _wheel.HorizontalAlignment = HorizontalAlignment.Center;
-        _colorBody.Children.Add(_wheel);
-        _colorBody.Children.Add(Ui.Label(L.T("Preto  ←  cor  →  branco", "Black  ←  colour  →  white")));
-        _colorBody.Children.Add(Fresh(_shade));
+        _colorControls.Children.Clear();
+        _colorControls.Children.Add(Ui.Label(L.T("Preto  ←  cor  →  branco", "Black  ←  colour  →  white")));
+        _colorControls.Children.Add(Fresh(_shade));
         var row = new DockPanel { Margin = new Thickness(0, 8, 0, 8) };
         DockPanel.SetDock(_swatch, Dock.Left);
         row.Children.Add(Fresh(_swatch));
         row.Children.Add(Fresh(_hex));
-        _colorBody.Children.Add(row);
-        _colorBody.Children.Add(Fresh(_recentBox));
+        _colorControls.Children.Add(row);
+        _colorControls.Children.Add(Fresh(_recentBox));
+        _colorBody.Children.Add(Fresh(_wheel));
+        _colorBody.Children.Add(_colorControls);
         DrawRecent();
+        ArrangeColor();
+    }
+
+    // Wheel above the controls in a tall window, beside them in a wide one.
+    private void ArrangeColor()
+    {
+        double width = _colorBody.ActualWidth, height = _colorBody.ActualHeight;
+        var wide = width > 300 && width > height * 1.2;
+        _colorBody.RowDefinitions.Clear();
+        _colorBody.ColumnDefinitions.Clear();
+        if (wide)
+        {
+            _colorBody.ColumnDefinitions.Add(new ColumnDefinition());
+            _colorBody.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _colorControls.Width = Math.Clamp(width * 0.45, 160, 360);
+            _colorControls.Margin = new Thickness(10, 0, 0, 0);
+        }
+        else
+        {
+            _colorBody.RowDefinitions.Add(new RowDefinition { MinHeight = 60 });
+            _colorBody.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            _colorControls.Width = double.NaN;
+            _colorControls.Margin = new Thickness(0, 8, 0, 0);
+        }
+        Grid.SetRow(_colorControls, wide ? 0 : 1);
+        Grid.SetColumn(_colorControls, wide ? 1 : 0);
+        _colorControls.VerticalAlignment = wide ? VerticalAlignment.Center : VerticalAlignment.Top;
     }
 
     // Lets an element that is kept between redraws be placed again.
@@ -536,9 +582,27 @@ public partial class CarView
                 Child = Ui.Shape(Ui.Icon(layer.Icon), new SolidColorBrush(color), 17), Margin = new Thickness(0, 0, 8, 0)
             });
             row.Children.Add(new TextBlock { Text = layer.Name, VerticalAlignment = VerticalAlignment.Center });
-            _layerList.Items.Add(row);
+            var header = new ListBoxItem { Content = row, Tag = layer };
+            _layerList.Items.Add(header);
+            if (i == _session.Active) _layerList.SelectedItem = header;
+
+            for (var o = layer.Objects.Count - 1; o >= 0; o--)
+            {
+                var decal = layer.Objects[o];
+                var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(30, 0, 0, 0) };
+                var tint = decal.Shape == Tool.Image ? Color.FromRgb(185, 205, 228)
+                    : Color.FromRgb((byte)(decal.Color >> 16), (byte)(decal.Color >> 8), (byte)decal.Color);
+                line.Children.Add(Ui.Shape(Ui.Icon(decal.Shape), new SolidColorBrush(tint), 13));
+                line.Children.Add(new TextBlock
+                {
+                    Text = decal.Name + (decal.Visible ? "" : L.T("  (oculto)", "  (hidden)")), FontSize = 11,
+                    Margin = new Thickness(7, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center
+                });
+                var item = new ListBoxItem { Content = line, Tag = (layer, o) };
+                _layerList.Items.Add(item);
+                if (Adjusting && layer == _selectedLayer && o == _selectedIndex) _layerList.SelectedItem = item;
+            }
         }
-        _layerList.SelectedIndex = _session.Layers.Count - 1 - _session.Active;
         _layerName.Text = _session.ActiveLayer.Name;
         _layerOpacity.Value = _session.ActiveLayer.Opacity;
 
@@ -589,6 +653,7 @@ public partial class CarView
         action(_session);
         _changedSinceAutosave = _redraw = true;
         FillLayers();
+        FillAdjust();
     }
 
     private void Undo() => Change(s => s.GoTo(s.Position - 1));
@@ -665,12 +730,17 @@ public partial class CarView
 
     private void StartSession(PaintSession session)
     {
+        _draft = null;
+        _settle.Stop();
+        _selectedLayer = null;
         _session = session;
+        _session.Resolve = Resolve;
         _renderer?.SetSkin(SkinFolder);
         _unsupported.Clear();
         _changedSinceAutosave = false;
         _redraw = true;
         FillLayers();
+        FillAdjust();
     }
 
     private void ChangeSkin(string skin)
@@ -781,6 +851,8 @@ public partial class CarView
             if (peek.Skin != null && _car.Skins.Contains(peek.Skin, StringComparer.OrdinalIgnoreCase)) _skin = peek.Skin;
             var (meta, session) = ProjectFile.Load(path, CreateDocument);
             StartSession(session);
+            // Objects are stored as objects: draw them into the textures again.
+            foreach (var layer in session.Layers.Where(l => l.Objects.Count > 0)) session.Refresh(layer);
             LoadUiFields();
             _folderName.Text = meta.Folder;
             foreach (var (key, value) in meta.Ui)

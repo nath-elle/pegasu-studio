@@ -7,7 +7,7 @@ using System.Windows.Shapes;
 
 namespace PegasuStudio;
 
-public enum PanelFit { Fill, Scroll, Content }
+public enum PanelFit { Fill, Scroll }
 
 /// <summary>A panel over the viewport that can be moved, resized, closed and reopened.</summary>
 public sealed class FloatPanel : Border
@@ -16,13 +16,11 @@ public sealed class FloatPanel : Border
     public readonly PanelState State;
     private readonly TextBlock _title = new() { FontWeight = FontWeights.SemiBold, FontSize = 11 };
     private readonly Canvas _host;
-    private readonly PanelFit _fit;
     private Point _start;
     private double _x, _y, _w, _h;
 
     public FloatPanel(Canvas host, string id, PanelState fallback, UIElement content, PanelFit fit)
     {
-        _fit = fit;
         _host = host;
         Id = id;
         if (!Settings.Current.Panels.TryGetValue(id, out var state))
@@ -65,14 +63,18 @@ public sealed class FloatPanel : Border
         layout.Children.Add(header);
         layout.Children.Add(body);
 
-        // Wide invisible handles on the sides and corners, easy to grab.
+        // Invisible handles on every side and corner.
         var all = new Grid();
         all.Children.Add(layout);
-        all.Children.Add(Handle(-1, 0, Cursors.SizeWE, HorizontalAlignment.Left, VerticalAlignment.Stretch, 8, double.NaN));
-        all.Children.Add(Handle(1, 0, Cursors.SizeWE, HorizontalAlignment.Right, VerticalAlignment.Stretch, 8, double.NaN));
-        if (fit != PanelFit.Content)
-            all.Children.Add(Handle(0, 1, Cursors.SizeNS, HorizontalAlignment.Stretch, VerticalAlignment.Bottom, double.NaN, 8));
-        all.Children.Add(Handle(1, 1, Cursors.SizeNWSE, HorizontalAlignment.Right, VerticalAlignment.Bottom, 18, 18));
+        all.Children.Add(Handle(-1, 0, Cursors.SizeWE, HorizontalAlignment.Left, VerticalAlignment.Stretch, 7, double.NaN));
+        all.Children.Add(Handle(1, 0, Cursors.SizeWE, HorizontalAlignment.Right, VerticalAlignment.Stretch, 7, double.NaN));
+        all.Children.Add(Handle(0, -1, Cursors.SizeNS, HorizontalAlignment.Stretch, VerticalAlignment.Top, double.NaN, 5));
+        all.Children.Add(Handle(0, 1, Cursors.SizeNS, HorizontalAlignment.Stretch, VerticalAlignment.Bottom, double.NaN, 7));
+        // Top corners stay small so they do not cover the close button.
+        all.Children.Add(Handle(-1, -1, Cursors.SizeNWSE, HorizontalAlignment.Left, VerticalAlignment.Top, 9, 9));
+        all.Children.Add(Handle(1, -1, Cursors.SizeNESW, HorizontalAlignment.Right, VerticalAlignment.Top, 9, 7));
+        all.Children.Add(Handle(-1, 1, Cursors.SizeNESW, HorizontalAlignment.Left, VerticalAlignment.Bottom, 16, 16));
+        all.Children.Add(Handle(1, 1, Cursors.SizeNWSE, HorizontalAlignment.Right, VerticalAlignment.Bottom, 16, 16));
         all.Children.Add(new Path
         {
             Data = Geometry.Parse("M10,2 L2,10 M10,6 L6,10"), Stroke = Ui.Brush("#6F859C"), StrokeThickness = 1,
@@ -86,7 +88,7 @@ public sealed class FloatPanel : Border
         Place();
     }
 
-    // horizontal: -1 drags the left side, 1 the right side. vertical: 1 drags the bottom.
+    // horizontal: -1 drags the left side, 1 the right side. vertical: -1 drags the top, 1 the bottom.
     private Border Handle(int horizontal, int vertical, Cursor cursor, HorizontalAlignment x, VerticalAlignment y, double width, double height)
     {
         var handle = new Border
@@ -99,11 +101,16 @@ public sealed class FloatPanel : Border
         {
             if (!handle.IsMouseCaptured) return;
             var d = e.GetPosition(_host) - _start;
-            var left = _x;
-            if (horizontal != 0) State.Width = Math.Clamp(_w + d.X * horizontal, 170, 640);
-            if (horizontal < 0) left = _x + _w - State.Width;
-            if (vertical != 0 && _fit != PanelFit.Content) State.Height = Math.Clamp(_h + d.Y, 100, 900);
-            Store(left, _y);
+            double left = _x, top = _y;
+            if (horizontal != 0) State.Width = Math.Clamp(_w + d.X * horizontal, 170, 1600);
+            if (horizontal < 0) left = Math.Max(0, _x + _w - State.Width);
+            if (vertical > 0) State.Height = Math.Clamp(_h + d.Y, 100, 1400);
+            if (vertical < 0)
+            {
+                State.Height = Math.Clamp(_h - d.Y, 100, Math.Max(100, _y + _h));
+                top = _y + _h - State.Height;
+            }
+            Store(left, top);
             Place();
         };
         handle.MouseLeftButtonUp += (_, _) => End(handle);
@@ -155,8 +162,7 @@ public sealed class FloatPanel : Border
         var y = State.Y < 0 ? height + State.Y : State.Y;
         if (width > 0) x = Math.Clamp(x, 0, Math.Max(0, width - 60));
         if (height > 0) y = Math.Clamp(y, 0, Math.Max(0, height - 30));
-        // Panels that fit their content take their height from it.
-        if (_fit != PanelFit.Content) Height = height > 0 ? Math.Min(State.Height, Math.Max(60, height - y)) : State.Height;
+        Height = height > 0 ? Math.Min(State.Height, Math.Max(60, height - y)) : State.Height;
         Canvas.SetLeft(this, x);
         Canvas.SetTop(this, y);
     }

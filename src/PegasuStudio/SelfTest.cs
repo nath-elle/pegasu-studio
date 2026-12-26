@@ -100,6 +100,91 @@ public partial class CarView
             && doc.Composed[2] == 255 && doc.Composed[16 * 15 * 4 + 2] == 0, "no pale edge over tinted paint");
     }
 
+    // Imports images, places one on the car and changes it.
+    private async Task ObjectTest(string folder, Point centre, Action<bool, string> check)
+    {
+        var sources = Path.Combine(folder, "pictures", "inner");
+        Directory.CreateDirectory(sources);
+        // Left half yellow, right half fully transparent green: the green must never show.
+        var bgra = new byte[64 * 32 * 4];
+        for (var i = 0; i < 64 * 32; i++)
+        {
+            var left = i % 64 < 32;
+            (bgra[i * 4 + 1], bgra[i * 4 + 2], bgra[i * 4 + 3]) = left ? ((byte)220, (byte)255, (byte)255) : ((byte)255, (byte)0, (byte)0);
+        }
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(64, 32, 96, 96, PixelFormats.Bgra32, null, bgra, 256)));
+        using (var file = File.Create(Path.Combine(sources, "sticker.png"))) encoder.Save(file);
+
+        // 2x1 TGA, 24 bit: blue then white.
+        File.WriteAllBytes(Path.Combine(sources, "two.tga"), new byte[]
+            { 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 24, 0x20, 255, 0, 0, 255, 255, 255 });
+        // 2x1 PSD, RGB, uncompressed: red then green (one plane per channel).
+        File.WriteAllBytes(Path.Combine(sources, "two.psd"), new byte[]
+        {
+            (byte)'8', (byte)'B', (byte)'P', (byte)'S', 0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 2, 0, 8, 0, 3,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0
+        });
+        File.WriteAllText(Path.Combine(sources, "notes.txt"), "not an image");
+
+        var (added, ignored) = AssetLibrary.Import(new[] { Path.Combine(folder, "pictures") });
+        check(added == 3 && ignored == 1, $"folder imported ({added} added, {ignored} skipped)");
+        var tga = ImageFiles.Load(File.ReadAllBytes(Path.Combine(sources, "two.tga")), ".tga");
+        check(tga != null && tga.Data[0] == 255 && tga.Data[2] == 0 && tga.Data[6] == 255, "TGA read");
+        var psd = ImageFiles.Load(File.ReadAllBytes(Path.Combine(sources, "two.psd")), ".psd");
+        check(psd != null && psd.Data[2] == 255 && psd.Data[5] == 255 && psd.Data[4] == 0, "PSD read");
+
+        DrawAssetsPanel();
+        UseAsset("pictures/inner/sticker.png");
+        check(_tool == Tool.Image && _picture != null, "image chosen from the inventory");
+        SetSize(0.4);
+        var at = centre + new System.Windows.Vector(40, -10);
+        var before = _session.Layers.Count;
+        PaintDown(at);
+        check(_session.Layers.Count == before + 1 && _session.ActiveLayer.Objects.Count == 1, "image placed as an object");
+
+        Color Seen(Point p)
+        {
+            var hit = Raycast(p, IsTarget)!.Value;
+            return _session.Documents[hit.Mesh.Diffuse!].Sample(hit.Uv);
+        }
+        bool Yellow(Color c) => c.R > 200 && c.G > 180 && c.B < 60;
+        var pixels = Stage.ActualWidth / 2 / Math.Tan(_fov * Math.PI / 360) / _distance;
+        var left = at + new System.Windows.Vector(-0.2 * pixels, 0);
+        var right = at + new System.Windows.Vector(0.2 * pixels, 0);
+        check(Yellow(Seen(left)) && !Yellow(Seen(right)) && Seen(right).G < 230, $"image the right way round ({Seen(left)} {Seen(right)})");
+
+        SetTool(Tool.Transform);
+        check(Grab(left), "object found under the mouse");
+        PaintUp();
+        check(Selected, "object selected");
+        var steps = _session.Position;
+        Edit(d => d with { Flip = true }, true);
+        check(_session.Position == steps + 1 && Yellow(Seen(right)) && !Yellow(Seen(left)), "object flipped");
+        Undo();
+        check(Yellow(Seen(left)) && !Yellow(Seen(right)), "flip undone");
+        var width = SelectedDecal!.Width;
+        SetWidth(width / 4);
+        check(Math.Abs(SelectedDecal!.Width - width / 4) < 1e-4f && !Yellow(Seen(left)), "object resized by number");
+        Undo();
+        Grab(at);
+        DragObject(at + new System.Windows.Vector(0, 60));
+        PaintUp();
+        check(_session.HistoryLabels.Count() == _session.Position && SelectedDecal != null, "object dragged");
+        Undo();
+        check(Yellow(Seen(left)), "drag undone");
+        _redraw = true;
+        await Task.Delay(600);
+
+        var shot = new RenderTargetBitmap((int)ActualWidth, (int)ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        shot.Render(this);
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(shot));
+        using (var file = File.Create(Path.Combine(folder, "objects.png"))) png.Save(file);
+        check(_flat.Source != null, "2D view shows the texture");
+        SetTool(Tool.Brush);
+    }
+
     internal async Task SelfTest(string folder, string log)
     {
         void Say(string text) => File.AppendAllText(log, text + "\n");
@@ -133,6 +218,7 @@ public partial class CarView
         Check(Red() == painted, "redo");
 
         SetTool(Tool.Circle);
+        _panels["view2d"].SetOpen(true);
         SetColor(Color.FromRgb(30, 110, 230), true);
         SetSize(0.5);
         PaintDown(centre + new System.Windows.Vector(-60, 40));
@@ -175,12 +261,17 @@ public partial class CarView
         await Wait();
         SetIsolate(false);
 
+        await ObjectTest(folder, centre, Check);
+        var layers = _session.Layers.Count;
+
         _folderName.Text = "pegasu_selftest";
         SaveSkin();
         Check(File.Exists(Path.Combine(_folder, "skins", "pegasu_selftest", "body.png")), "skin saved");
         var project = Path.Combine(folder, "test.pegasu");
         WriteProject(project);
-        Check(LoadProject(project) && _session.Layers.Count == 2, "project reopened");
+        var objects = _session.Layers.Sum(l => l.Objects.Count);
+        Check(LoadProject(project) && _session.Layers.Count == layers && _session.Layers.Sum(l => l.Objects.Count) == objects,
+            "project reopened with its objects");
         foreach (var size in new[] { 1024, 2048 }) SetResolution(size);
         ResetLayout();
         ApplyLanguage();

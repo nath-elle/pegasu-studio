@@ -95,7 +95,7 @@ public partial class CarView
     }
 
     // Upright as seen from the camera, flat against the surface.
-    private Stamp StampAt(in Hit hit)
+    private (Vector3 Normal, Vector3 Up) SurfaceFrame(in Hit hit)
     {
         var forward = Vector3.Normalize(-Offset());
         var normal = Vector3.Dot(hit.Normal, forward) > 0 ? -hit.Normal : hit.Normal;
@@ -103,18 +103,23 @@ public partial class CarView
         var cameraUp = Vector3.Cross(side, forward);
         var up = cameraUp - normal * Vector3.Dot(cameraUp, normal);
         up = up.LengthSquared() < 1e-4f ? Vector3.Normalize(Vector3.Cross(normal, side)) : Vector3.Normalize(up);
+        return (normal, up);
+    }
+
+    private Stamp StampAt(in Hit hit)
+    {
+        var (normal, up) = SurfaceFrame(hit);
         var right = Vector3.Normalize(Vector3.Cross(up, normal));
-        var shape = _tool is Tool.Brush or Tool.Eraser ? Tool.Circle : _tool;
+        var shape = IsStamp(_tool) ? _tool : Tool.Circle;
         var half = (float)_size / 2;
-        var width = half;
-        if (shape != _tool) return new Stamp(hit.Point, normal, right, up, shape, half, half);
+        if (!IsStamp(_tool)) return new Stamp(hit.Point, normal, right, up, shape, half, half);
         if (_angle != 0)
         {
             var turn = System.Numerics.Quaternion.CreateFromAxisAngle(normal, _angle);
             up = Vector3.Transform(up, turn);
             right = Vector3.Transform(right, turn);
         }
-        if (shape != Tool.Square) width = half * _aspect * (shape == Tool.Rectangle ? 1.6f : 1);
+        var width = (float)PendingWidth / 2;
         return new Stamp(hit.Point, normal, right, up, shape, width, half);
     }
 
@@ -164,6 +169,7 @@ public partial class CarView
     private bool PaintDown(Point at)
     {
         if (_tool == Tool.Navigate || _renderer == null) return false;
+        if (_tool == Tool.Transform) return Grab(at);
         if (_tool == Tool.Picker)
         {
             if (Raycast(at, m => m.Diffuse != null) is { } picked && DocumentFor(picked.Mesh.Diffuse!) is { } source)
@@ -179,10 +185,13 @@ public partial class CarView
         if (Raycast(at, IsTarget) is not { } hit) return false;
         if (!_session.ActiveLayer.Visible) return true;
 
-        var stamp = StampAt(hit);
         if (_tool is Tool.Brush or Tool.Eraser)
         {
-            _session.Begin();
+            var stamp = StampAt(hit);
+            // Objects sit above brush paint, so painting over them needs a layer of its own.
+            _session.Begin(_tool == Tool.Brush && _session.ActiveLayer.Objects.Count > 0
+                ? new Layer { Name = $"{ToolName(Tool.Brush)} {_session.Layers.Count}", Color = Argb(_color) }
+                : null);
             _painting = true;
             _lastPoint = stamp.Center;
             _lastPaint = _before = at;
@@ -190,18 +199,7 @@ public partial class CarView
             _preview.Active = false; // the outline would hide the edge of the stroke
             Apply(new[] { new Segment(stamp.Center, stamp) });
         }
-        else
-        {
-            var layer = _shapeLayer
-                ? new Layer { Name = $"{ToolName(_tool)} {_session.Layers.Count}", Icon = _tool, Color = Argb(_color) }
-                : null;
-            _session.Begin(layer);
-            Apply(new[] { new Segment(stamp.Center, stamp) });
-            _session.End(ToolName(_tool));
-            _changedSinceAutosave = true;
-            _preview.Active = false;
-            FillLayers();
-        }
+        else if (_tool != Tool.Image || _picture != null) Place(hit);
         return true;
     }
 
@@ -245,6 +243,8 @@ public partial class CarView
 
     private void PaintUp()
     {
+        _dragging = false;
+        CommitDraft();
         if (!_painting) return;
         FlushStroke();
         _painting = false;
@@ -257,13 +257,17 @@ public partial class CarView
     // Shows where the brush or shape will land.
     private void Hover(Point at)
     {
-        var show = _tool is not (Tool.Navigate or Tool.Picker) && (!_isolate || _chosen.Count > 0);
+        if (_tool == Tool.Transform) return;
+        var show = _tool is not (Tool.Navigate or Tool.Picker) && (_tool != Tool.Image || _picture != null)
+            && (!_isolate || _chosen.Count > 0);
         if (show && Raycast(at, IsTarget) is { } hit)
             _preview = new BrushPreview
             {
                 Active = true,
                 Stamp = StampAt(hit),
-                Color = _tool == Tool.Eraser ? Vector3.One : new Vector3(_color.R, _color.G, _color.B) / 255
+                Color = _tool == Tool.Eraser ? Vector3.One : new Vector3(_color.R, _color.G, _color.B) / 255,
+                Picture = _tool == Tool.Image ? _picture : null,
+                Opacity = (float)_opacity
             };
         else if (!_preview.Active) return;
         else _preview.Active = false;
@@ -281,12 +285,12 @@ public partial class CarView
     {
         var at = e.GetPosition(Stage);
         Stage.Focus();
-        if (_painting) return;
+        if (_painting || _dragging) return;
         if (e.ChangedButton == MouseButton.Left)
         {
             if (PaintDown(at))
             {
-                if (_painting) Stage.CaptureMouse();
+                if (_painting || _dragging) Stage.CaptureMouse();
             }
             else if (e.ClickCount == 2 && Raycast(at, _ => true) == null) Recentre();
             else if (_tool == Tool.Navigate && Raycast(at, m => m.Diffuse != null) is { } part)
@@ -302,7 +306,7 @@ public partial class CarView
 
     private void DragEnd(object sender, MouseButtonEventArgs e)
     {
-        if (_painting && e.ChangedButton != MouseButton.Left) return;
+        if ((_painting || _dragging) && e.ChangedButton != MouseButton.Left) return;
         PaintUp();
         Stage.ReleaseMouseCapture();
     }
@@ -311,6 +315,7 @@ public partial class CarView
     {
         var p = e.GetPosition(Stage);
         if (_painting) { PaintMove(p); return; }
+        if (_dragging) { DragObject(p); return; }
         if (!Stage.IsMouseCaptured) { Hover(p); return; }
         var delta = p - _last;
         _last = p;
@@ -337,7 +342,16 @@ public partial class CarView
     private void Wheel(object sender, MouseWheelEventArgs e)
     {
         var up = e.Delta > 0;
-        var painting = _tool is not (Tool.Navigate or Tool.Picker);
+        var painting = _tool is not (Tool.Navigate or Tool.Picker or Tool.Transform);
+        if (Adjusting && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift | ModifierKeys.Alt)) != 0)
+        {
+            var factor = up ? 1.05f : 1 / 1.05f;
+            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) Edit(d => d with { Width = d.Width * factor, Height = d.Height * factor }, false);
+            else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) Edit(d => d with { Width = d.Width * factor }, false);
+            else Edit(d => d with { Angle = d.Angle + (up ? 0.0873f : -0.0873f) }, false);
+            e.Handled = true;
+            return;
+        }
         if (painting && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) SetSize(_size * (up ? 1.15 : 0.87));
         else if (painting && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) _aspect = Math.Clamp(_aspect * (up ? 1.12f : 0.89f), 0.05f, 20);
         else if (painting && Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) _angle += up ? 0.1309f : -0.1309f;
@@ -345,13 +359,27 @@ public partial class CarView
         else if (_free && _firstPerson) _target += -Offset() / _distance * (up ? 0.35f : -0.35f);
         else _distance = Math.Clamp(_distance * (up ? 0.88f : 1.14f), 0.1f, 60);
         Hover(e.GetPosition(Stage));
+        FillAdjust();
         _redraw = true;
         e.Handled = true;
     }
 
     private void Shortcut(object sender, KeyEventArgs e)
     {
-        if (e.OriginalSource is TextBox || _painting) return;
+        if (e.OriginalSource is TextBox || _painting || _dragging) return;
+        if (Adjusting)
+        {
+            var fast = Keyboard.Modifiers == ModifierKeys.Shift;
+            var handled = true;
+            if (e.Key == Key.Left) Nudge(-1, 0, fast);
+            else if (e.Key == Key.Right) Nudge(1, 0, fast);
+            else if (e.Key == Key.Up) Nudge(0, 1, fast);
+            else if (e.Key == Key.Down) Nudge(0, -1, fast);
+            else if (e.Key == Key.Delete) DeleteSelected();
+            else if (e.Key == Key.D && Keyboard.Modifiers == ModifierKeys.Control) DuplicateSelected();
+            else handled = false;
+            if (handled) { e.Handled = true; return; }
+        }
         if (Keyboard.Modifiers == ModifierKeys.Control)
         {
             if (e.Key == Key.Z) Undo();
@@ -366,6 +394,7 @@ public partial class CarView
             else if (e.Key == Key.X) SetTool(Tool.Eraser);
             else if (e.Key == Key.I) SetTool(Tool.Picker);
             else if (e.Key == Key.P) SetTool(Tool.Navigate);
+            else if (e.Key == Key.T) SetTool(Tool.Transform);
             else if (e.Key == Key.OemOpenBrackets) SetSize(_size * 0.87);
             else if (e.Key == Key.Oem6) SetSize(_size * 1.15);
             else return;

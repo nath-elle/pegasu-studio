@@ -1,0 +1,407 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Numerics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
+
+namespace PegasuStudio;
+
+/// <summary>Shapes and images placed on the car: placing, selecting and fine adjustment.</summary>
+public partial class CarView
+{
+    private Picture? _picture;               // the library image being placed
+    private Layer? _selectedLayer;
+    private int _selectedIndex;
+    private Decal? _draft;                   // the selected object with changes not yet drawn into the texture
+    private bool _dragging, _moved;
+    private Vector3 _grab;
+    private Point _dragFrom;
+    private readonly DispatcherTimer _settle = new() { Interval = TimeSpan.FromMilliseconds(450) };
+
+    private bool _keepShape = true;
+    private double _step = 5;                // millimetres
+    private readonly StackPanel _adjustBody = new();
+    private readonly TextBlock _adjustTitle = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
+    private readonly TextBox _objectName = new(), _widthBox = new(), _heightBox = new(), _angleBox = new(), _opacityBox = new(), _stepBox = new();
+    private readonly List<UIElement> _onlySelected = new();
+
+    private static bool IsStamp(Tool tool) => tool is Tool.Rectangle or Tool.Square or Tool.Triangle or Tool.Circle or Tool.Image;
+
+    private bool Selected => _selectedLayer != null && _session.Layers.Contains(_selectedLayer)
+        && _selectedIndex >= 0 && _selectedIndex < _selectedLayer.Objects.Count;
+
+    private Decal? SelectedDecal => Selected ? _draft ?? _selectedLayer!.Objects[_selectedIndex] : null;
+
+    private void SetupObjects()
+    {
+        _settle.Tick += (_, _) => CommitDraft();
+        Commits(_widthBox, v => SetWidth(v / 100));
+        Commits(_heightBox, v => SetHeight(v / 100));
+        Commits(_angleBox, v => SetAngle((float)(v * Math.PI / 180)));
+        Commits(_opacityBox, v => SetOpacity(v / 100));
+        Commits(_stepBox, v => _step = Math.Clamp(v, 0.1, 500));
+        void Rename()
+        {
+            var name = _objectName.Text.Trim();
+            if (SelectedDecal is { } d && name.Length > 0 && name != d.Name) Edit(o => o with { Name = name }, true);
+        }
+        _objectName.KeyDown += (_, e) => { if (e.Key == Key.Enter) Rename(); };
+        _objectName.LostFocus += (_, _) => Rename();
+    }
+
+    // A number box applies on Enter or when it loses focus, and only if it was really changed.
+    private void Commits(TextBox box, Action<double> apply)
+    {
+        void Run()
+        {
+            if (box.Text == box.Tag as string) return;
+            if (double.TryParse(box.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+                && double.IsFinite(value)) apply(value);
+            FillAdjust();
+        }
+        box.KeyDown += (_, e) => { if (e.Key == Key.Enter) Run(); };
+        box.LostFocus += (_, _) => Run();
+    }
+
+    // ---------- placing ----------
+
+    private void Place(in Hit hit)
+    {
+        var (normal, up) = SurfaceFrame(hit);
+        var stamp = StampAt(hit);
+        var name = _tool == Tool.Image ? System.IO.Path.GetFileNameWithoutExtension(_picture!.Id) : ToolName(_tool);
+        var decal = new Decal
+        {
+            Name = name,
+            Shape = _tool,
+            Asset = _tool == Tool.Image ? _picture!.Id : null,
+            Color = Argb(_color),
+            Opacity = (float)_opacity,
+            Center = hit.Point,
+            Normal = normal,
+            Up = up,
+            Angle = _angle,
+            Width = stamp.HalfWidth * 2,
+            Height = stamp.HalfHeight * 2,
+            Parts = _isolate ? _chosen.Select(m => _renderer!.Meshes.IndexOf(m)).ToArray() : null
+        };
+        if (_shapeLayer)
+        {
+            var layer = new Layer { Name = $"{name} {_session.Layers.Count}", Icon = _tool, Color = Argb(_color) };
+            layer.Objects.Add(decal);
+            _session.AddObjectLayer(layer, ToolName(_tool));
+        }
+        else _session.SetObjects(_session.ActiveLayer, _session.ActiveLayer.Objects.Append(decal), ToolName(_tool));
+        _selectedLayer = _session.ActiveLayer;
+        _selectedIndex = _selectedLayer.Objects.Count - 1;
+        _changedSinceAutosave = _redraw = true;
+        _preview.Active = false;
+        FillLayers();
+        FillAdjust();
+    }
+
+    private IEnumerable<DecalTarget> Resolve(Decal decal)
+    {
+        if (_renderer == null) yield break;
+        Picture? picture = null;
+        if (decal.Shape == Tool.Image && (decal.Asset == null || (picture = AssetLibrary.Get(decal.Asset)) == null)) yield break;
+        var stamp = decal.ToStamp();
+        var low = stamp.Center - new Vector3(stamp.Reach);
+        var high = stamp.Center + new Vector3(stamp.Reach);
+        var meshes = decal.Parts != null
+            ? decal.Parts.Where(i => i >= 0 && i < _renderer.Meshes.Count).Select(i => _renderer.Meshes[i])
+            : _renderer.Meshes.Where(Paintable);
+        var groups = meshes.Where(m => m.Diffuse != null
+                && m.Max.X >= low.X && m.Min.X <= high.X && m.Max.Y >= low.Y && m.Min.Y <= high.Y
+                && m.Max.Z >= low.Z && m.Min.Z <= high.Z)
+            .GroupBy(m => m.Diffuse!, StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var group in groups)
+        {
+            var list = group.ToList();
+            if (!_session.Documents.ContainsKey(group.Key) && !list.Any(m => Near(m.Mesh, low, high, stamp))) continue;
+            if (DocumentFor(group.Key) is { } doc) yield return new DecalTarget(doc, list, picture);
+        }
+    }
+
+    // ---------- selecting and moving ----------
+
+    // Topmost object under a point of the car.
+    private (Layer Layer, int Index)? Find(in Hit hit)
+    {
+        var part = _renderer!.Meshes.IndexOf(hit.Mesh);
+        for (var l = _session.Layers.Count - 1; l >= 0; l--)
+        {
+            var layer = _session.Layers[l];
+            if (!layer.Visible) continue;
+            for (var i = layer.Objects.Count - 1; i >= 0; i--)
+            {
+                var decal = layer.Objects[i];
+                if (!decal.Visible || (decal.Parts != null && !decal.Parts.Contains(part))) continue;
+                var s = decal.ToStamp();
+                var d = hit.Point - s.Center;
+                if (MathF.Abs(Vector3.Dot(d, s.Normal)) > s.Depth || MathF.Abs(Vector3.Dot(hit.Normal, s.Normal)) < 0.15f) continue;
+                if (s.Distance(Vector3.Dot(d, s.Right), Vector3.Dot(d, s.Up)) <= 0.005f) return (layer, i);
+            }
+        }
+        return null;
+    }
+
+    private void Select(Layer layer, int index)
+    {
+        CommitDraft();
+        _selectedLayer = layer;
+        _selectedIndex = index;
+        _session.Active = _session.Layers.IndexOf(layer);
+        _redraw = true;
+        FillLayers();
+        FillAdjust();
+        if (_panels.TryGetValue("adjust", out var panel) && !panel.State.Open) panel.SetOpen(true);
+    }
+
+    private void Deselect()
+    {
+        CommitDraft();
+        _selectedLayer = null;
+        _preview.Active = false;
+        _redraw = true;
+        FillLayers();
+        FillAdjust();
+    }
+
+    // Press with the adjust tool: choose an object and get ready to drag it.
+    private bool Grab(Point at)
+    {
+        CommitDraft();
+        if (Raycast(at, m => m.Diffuse != null) is not { } hit) return false;
+        if (Find(hit) is not { } found) { Deselect(); return true; }
+        Select(found.Layer, found.Index);
+        _grab = SelectedDecal!.Center - hit.Point;
+        _dragFrom = at;
+        _dragging = true;
+        _moved = false;
+        return true;
+    }
+
+    private void DragObject(Point at)
+    {
+        if (!_moved && (at - _dragFrom).Length < 3) return;
+        _moved = true;
+        if (SelectedDecal is not { } current) return;
+        bool Under(GpuMesh m) => current.Parts == null ? Paintable(m) : current.Parts.Contains(_renderer!.Meshes.IndexOf(m));
+        if (Raycast(at, Under) is not { } hit) return;
+        var (normal, cameraUp) = SurfaceFrame(hit);
+        var up = current.Up - normal * Vector3.Dot(current.Up, normal);
+        up = up.LengthSquared() < 0.01f ? cameraUp : Vector3.Normalize(up);
+        var offset = _grab - normal * Vector3.Dot(_grab, normal);
+        _draft = current with { Center = hit.Point + offset, Normal = normal, Up = up };
+        _redraw = true;
+    }
+
+    // Draws the pending change into the texture, as one history step.
+    private void CommitDraft()
+    {
+        _settle.Stop();
+        if (_draft is not { } draft) return;
+        _draft = null;
+        _redraw = true;
+        if (!Selected || draft == _selectedLayer!.Objects[_selectedIndex]) return;
+        var list = _selectedLayer.Objects.ToList();
+        list[_selectedIndex] = draft;
+        _session.SetObjects(_selectedLayer, list, L.T("Ajustar ", "Adjust ") + draft.Name);
+        _changedSinceAutosave = true;
+        FillLayers();
+        FillAdjust();
+    }
+
+    // Changes the selected object. Without "now", quick repeats join into one history step.
+    private void Edit(Func<Decal, Decal> change, bool now)
+    {
+        if (SelectedDecal is not { } decal) return;
+        _draft = change(decal);
+        _redraw = true;
+        if (now) CommitDraft();
+        else { _settle.Stop(); _settle.Start(); }
+        FillAdjust();
+    }
+
+    private BrushPreview SelectionPreview() => SelectedDecal is not { } d ? default : new BrushPreview
+    {
+        Active = true,
+        Stamp = d.ToStamp(),
+        Outline = _draft == null,
+        Picture = d.Shape == Tool.Image && d.Asset != null ? AssetLibrary.Get(d.Asset) : null,
+        Opacity = d.Opacity,
+        Flip = d.Flip,
+        Color = new Vector3((d.Color >> 16) & 255, (d.Color >> 8) & 255, d.Color & 255) / 255
+    };
+
+    private void Nudge(int x, int y, bool fast = false)
+    {
+        var step = (float)(_step / 1000) * (fast ? 10 : 1);
+        Edit(d =>
+        {
+            var right = Vector3.Normalize(Vector3.Cross(d.Up, d.Normal));
+            return d with { Center = d.Center + (right * x + d.Up * y) * step };
+        }, false);
+    }
+
+    private void DuplicateSelected()
+    {
+        CommitDraft();
+        if (SelectedDecal is not { } d) return;
+        var right = Vector3.Normalize(Vector3.Cross(d.Up, d.Normal));
+        var copy = d with { Center = d.Center + (right - d.Up) * MathF.Min(0.05f, d.Width / 4) };
+        _session.SetObjects(_selectedLayer!, _selectedLayer!.Objects.Append(copy), L.T("Duplicar", "Duplicate"));
+        _selectedIndex = _selectedLayer.Objects.Count - 1;
+        _changedSinceAutosave = _redraw = true;
+        FillLayers();
+        FillAdjust();
+    }
+
+    private void DeleteSelected()
+    {
+        CommitDraft();
+        if (!Selected) return;
+        var list = _selectedLayer!.Objects.ToList();
+        list.RemoveAt(_selectedIndex);
+        _session.SetObjects(_selectedLayer, list, L.T("Apagar objeto", "Delete object"));
+        _selectedLayer = null;
+        _preview.Active = false;
+        _changedSinceAutosave = _redraw = true;
+        FillLayers();
+        FillAdjust();
+    }
+
+    // ---------- values: of the selected object, or of what is about to be placed ----------
+
+    private bool Adjusting => _tool == Tool.Transform && SelectedDecal != null;
+
+    private double ShapeRatio => _tool == Tool.Image && _picture != null ? _picture.Aspect : _tool == Tool.Rectangle ? 1.6 : 1;
+    private double PendingWidth => _tool == Tool.Square ? _size : _size * ShapeRatio * _aspect;
+
+    private void SetWidth(double metres)
+    {
+        metres = Math.Clamp(metres, 0.002, 20);
+        if (Adjusting) Edit(d => d with { Width = (float)metres, Height = _keepShape ? (float)(d.Height * metres / d.Width) : d.Height }, true);
+        else if (IsStamp(_tool))
+        {
+            if (_tool == Tool.Square) SetSize(metres);
+            else if (_keepShape) SetSize(metres / (ShapeRatio * _aspect));
+            else _aspect = (float)Math.Clamp(metres / (_size * ShapeRatio), 0.02, 50);
+        }
+    }
+
+    private void SetHeight(double metres)
+    {
+        metres = Math.Clamp(metres, 0.002, 20);
+        if (Adjusting) Edit(d => d with { Height = (float)metres, Width = _keepShape ? (float)(d.Width * metres / d.Height) : d.Width }, true);
+        else
+        {
+            var width = PendingWidth;
+            SetSize(metres);
+            if (!_keepShape && _tool != Tool.Square) _aspect = (float)Math.Clamp(width / (_size * ShapeRatio), 0.02, 50);
+        }
+    }
+
+    private void SetAngle(float radians)
+    {
+        if (Adjusting) Edit(d => d with { Angle = radians }, true);
+        else _angle = radians;
+    }
+
+    private void SetOpacity(double value)
+    {
+        value = Math.Clamp(value, 0.02, 1);
+        if (Adjusting) Edit(d => d with { Opacity = (float)value }, true);
+        else
+        {
+            _opacity = value;
+            DrawOptions();
+        }
+    }
+
+    // ---------- the adjust panel ----------
+
+    private void DrawAdjustPanel()
+    {
+        _adjustBody.Children.Clear();
+        _onlySelected.Clear();
+        _adjustTitle.Foreground = Ui.Brush("#B9CDE4");
+        _adjustBody.Children.Add(Fresh(_adjustTitle));
+        _adjustBody.Children.Add(Fresh(_objectName));
+        _onlySelected.Add(_objectName);
+
+        void Row(string label, TextBox box)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
+            var text = Ui.Label(label);
+            text.Width = 96;
+            DockPanel.SetDock(text, Dock.Left);
+            row.Children.Add(text);
+            row.Children.Add(Fresh(box));
+            _adjustBody.Children.Add(row);
+        }
+        Row(L.T("Largura (cm)", "Width (cm)"), _widthBox);
+        Row(L.T("Altura (cm)", "Height (cm)"), _heightBox);
+        Row(L.T("Rotação (°)", "Rotation (°)"), _angleBox);
+        Row(L.T("Opacidade (%)", "Opacity (%)"), _opacityBox);
+
+        var keep = Ui.Button(L.T("Manter proporção", "Keep proportions"), () => { _keepShape = !_keepShape; DrawAdjustPanel(); }, _keepShape);
+        keep.Margin = new Thickness(0, 6, 0, 0);
+        _adjustBody.Children.Add(keep);
+
+        Row(L.T("Passo (mm)", "Step (mm)"), _stepBox);
+        var moves = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        moves.Children.Add(Ui.Button("◀", () => Nudge(-1, 0)));
+        moves.Children.Add(Ui.Button("▲", () => Nudge(0, 1)));
+        moves.Children.Add(Ui.Button("▼", () => Nudge(0, -1)));
+        moves.Children.Add(Ui.Button("▶", () => Nudge(1, 0)));
+        _adjustBody.Children.Add(moves);
+        _onlySelected.Add(moves);
+
+        var actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        actions.Children.Add(Ui.Button(L.T("Espelhar", "Flip"), () => Edit(d => d with { Flip = !d.Flip }, true), false,
+            L.T("Vira a imagem na horizontal", "Flips the image horizontally")));
+        actions.Children.Add(Ui.Button(L.T("Usar cor atual", "Use current colour"), () => Edit(d => d with { Color = Argb(_color) }, true)));
+        actions.Children.Add(Ui.Button(L.T("Mostrar/ocultar", "Show/hide"), () => Edit(d => d with { Visible = !d.Visible }, true)));
+        actions.Children.Add(Ui.Button(L.T("Duplicar", "Duplicate"), DuplicateSelected, false, "Ctrl+D"));
+        actions.Children.Add(Ui.Button(L.T("Apagar", "Delete"), DeleteSelected, false, "Delete"));
+        _adjustBody.Children.Add(actions);
+        _onlySelected.Add(actions);
+        FillAdjust();
+    }
+
+    private void FillAdjust()
+    {
+        static void Show(TextBox box, string text) => box.Tag = box.Text = text;
+        static string N(double v) => v.ToString("0.#", CultureInfo.CurrentCulture);
+
+        var decal = Adjusting ? SelectedDecal : null;
+        var pending = decal == null && IsStamp(_tool);
+        foreach (var element in _onlySelected) element.Visibility = decal != null ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var box in new[] { _widthBox, _heightBox, _angleBox, _opacityBox }) box.IsEnabled = decal != null || pending;
+        _adjustTitle.Text = decal != null ? L.T("Objeto selecionado", "Selected object")
+            : pending ? L.T("Antes de aplicar: ", "Before applying: ") + ToolName(_tool)
+            : L.T("Escolha a ferramenta Ajustar (T) e clique num objeto do carro.", "Pick the Adjust tool (T) and click an object on the car.");
+        Show(_stepBox, N(_step));
+        if (decal != null)
+        {
+            Show(_objectName, decal.Name);
+            Show(_widthBox, N(decal.Width * 100));
+            Show(_heightBox, N(decal.Height * 100));
+            Show(_angleBox, N(decal.Angle * 180 / Math.PI));
+            Show(_opacityBox, N(decal.Opacity * 100));
+        }
+        else
+        {
+            Show(_widthBox, pending ? N(PendingWidth * 100) : "");
+            Show(_heightBox, pending ? N(_size * 100) : "");
+            Show(_angleBox, pending ? N(_angle * 180 / Math.PI) : "");
+            Show(_opacityBox, pending ? N(_opacity * 100) : "");
+        }
+    }
+}

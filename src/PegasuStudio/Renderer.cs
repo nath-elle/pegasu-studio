@@ -36,6 +36,10 @@ public struct BrushPreview
     public bool Active;
     public Stamp Stamp;
     public Vector3 Color;
+    public Picture? Picture;
+    public float Opacity;
+    public bool Flip;
+    public bool Outline; // only the border, to mark the selected object
 }
 
 /// <summary>Direct3D 11 renderer that draws into a WPF image, only when asked to.</summary>
@@ -57,7 +61,9 @@ cbuffer C : register(b0)
 Texture2D Diffuse : register(t0);
 Texture2D Detail : register(t1);
 Texture2D Cut : register(t2);
+Texture2D Sticker : register(t3);
 SamplerState Smooth : register(s0);
+SamplerState Edge : register(s1);
 
 struct VIn { float3 p : POSITION; float3 n : NORMAL; float2 t : TEXCOORD; };
 struct V { float4 s : SV_Position; float3 w : WPOS; float3 n : NORMAL; float2 t : TEXCOORD; };
@@ -72,7 +78,7 @@ V VS(VIn i)
 
 float Shape(float x, float y, float hw, float hh, int kind)
 {
-    if (kind == 1) return max(abs(x) - hw, abs(y) - hh);
+    if (kind == 1 || kind == 3) return max(abs(x) - hw, abs(y) - hh);
     if (kind == 2) return max((2 * hh * abs(x) + hw * y - hw * hh) / sqrt(4 * hh * hh + hw * hw), -y - hh);
     return (sqrt(x * x / (hw * hw) + y * y / (hh * hh)) - 1) * min(hw, hh);
 }
@@ -93,14 +99,21 @@ float4 PS(V i) : SV_Target
     float light = 0.44 + 0.63 * saturate(dot(n, normalize(float3(1, 2, 1)))) + 0.31 * saturate(dot(n, normalize(float3(-1, 0.5, -1))));
     c.rgb *= light;
     c.rgb += float3(0.05, 0.22, 0.45) * Extra.y;
+    float3 d = i.w - Center.xyz;
+    float u = dot(d, Right.xyz) / max(Right.w, 1e-5) * 0.5 + 0.5;
+    if (Color.r > 0.5 && Normal.w > 2.5) u = 1 - u;
+    float4 sticker = Sticker.Sample(Edge, float2(u, 0.5 - dot(d, Up.xyz) / max(Up.w, 1e-5) * 0.5));
     if (Extra.w > 0.5)
     {
-        float3 d = i.w - Center.xyz;
         float s = Shape(dot(d, Right.xyz), dot(d, Up.xyz), Right.w, Up.w, (int)Normal.w);
         float px = max(fwidth(s), 1e-6);
         if (abs(dot(d, Normal.xyz)) < Center.w && dot(normalize(i.n), Normal.xyz) > 0.15)
         {
-            if (s < 0) c.rgb = lerp(c.rgb, Color.rgb, 0.45);
+            if (s < 0 && Extra.w < 1.5)
+            {
+                if (Normal.w > 2.5) c.rgb = lerp(c.rgb, sticker.rgb * light, sticker.a * Color.a);
+                else c.rgb = lerp(c.rgb, Color.rgb, 0.45);
+            }
             c.rgb = lerp(c.rgb, float3(1, 1, 1), saturate(1.0 - abs(s) / px) * 0.85);
             c.rgb = lerp(c.rgb, float3(0, 0, 0), saturate(1.0 - abs(s - 1.5 * px) / px) * 0.5);
             if (abs(s) < 3 * px) c.a = 1;
@@ -134,7 +147,8 @@ float4 PS(V i) : SV_Target
     private readonly ID3D11PixelShader _pixelShader;
     private readonly ID3D11InputLayout _layout;
     private readonly ID3D11Buffer _constants;
-    private readonly ID3D11SamplerState _sampler;
+    private readonly ID3D11SamplerState _sampler, _edge;
+    private readonly Dictionary<Picture, ID3D11ShaderResourceView> _pictures = new();
     private readonly ID3D11RasterizerState _raster;
     private readonly ID3D11BlendState _solid, _blend;
     private readonly ID3D11DepthStencilState _depthWrite, _depthRead;
@@ -191,6 +205,15 @@ float4 PS(V i) : SV_Target
             AddressV = TextureAddressMode.Wrap,
             AddressW = TextureAddressMode.Wrap,
             MaxAnisotropy = 8,
+            ComparisonFunc = ComparisonFunction.Never,
+            MaxLOD = float.MaxValue
+        });
+        _edge = _device.CreateSamplerState(new SamplerDescription
+        {
+            Filter = Filter.MinMagMipLinear,
+            AddressU = TextureAddressMode.Clamp,
+            AddressV = TextureAddressMode.Clamp,
+            AddressW = TextureAddressMode.Clamp,
             ComparisonFunc = ComparisonFunction.Never,
             MaxLOD = float.MaxValue
         });
@@ -467,6 +490,7 @@ float4 PS(V i) : SV_Target
             _context.VSSetConstantBuffer(0, _constants);
             _context.PSSetConstantBuffer(0, _constants);
             _context.PSSetSampler(0, _sampler);
+            _context.PSSetSampler(1, _edge);
             _context.RSSetState(_raster);
 
             _context.OMSetBlendState(_solid);
@@ -522,17 +546,21 @@ float4 PS(V i) : SV_Target
             ViewProj = viewProjection,
             Eye = new Vector4(eye, 0),
             Flags = new Vector4(detail != null ? 1 : 0, m?.Props.GetValueOrDefault("detailUVMultiplier", 1) ?? 1, shade, clipMode),
-            Extra = new Vector4(alpha, lit ? 0.55f : 0, diffuse == null ? 1 : 0, show ? 1 : 0),
+            Extra = new Vector4(alpha, lit ? 0.55f : 0, diffuse == null ? 1 : 0, !show ? 0 : preview.Outline ? 2 : 1),
             Center = new Vector4(s.Center, s.Depth),
-            Normal = new Vector4(s.Normal, s.Shape is Tool.Rectangle or Tool.Square ? 1 : s.Shape == Tool.Triangle ? 2 : 0),
+            Normal = new Vector4(s.Normal, s.Shape is Tool.Rectangle or Tool.Square ? 1 : s.Shape == Tool.Triangle ? 2 : s.Shape == Tool.Image ? 3 : 0),
             Right = new Vector4(s.Right, s.HalfWidth),
             Up = new Vector4(s.Up, s.HalfHeight),
-            Color = new Vector4(preview.Color, 1)
+            Color = s.Shape == Tool.Image ? new Vector4(preview.Flip ? 1 : 0, 0, 0, preview.Opacity) : new Vector4(preview.Color, 1)
         };
+        ID3D11ShaderResourceView? sticker = null;
+        if (show && preview.Picture is { } picture && !_pictures.TryGetValue(picture, out sticker))
+            _pictures[picture] = sticker = Plain(picture.Levels[0]);
         _context.UpdateSubresource(in constants, _constants);
         _context.PSSetShaderResource(0, diffuse!);
         _context.PSSetShaderResource(1, detail!);
         _context.PSSetShaderResource(2, cut!);
+        _context.PSSetShaderResource(3, sticker!);
         _context.IASetVertexBuffer(0, mesh.Vertices, (uint)Marshal.SizeOf<Vertex>());
         _context.IASetIndexBuffer(mesh.Indices, Format.R16_UInt, 0);
         _context.DrawIndexed((uint)mesh.Mesh.Indices.Length, 0, 0);
@@ -561,6 +589,8 @@ float4 PS(V i) : SV_Target
     {
         ReleaseTargets();
         SetSkin(null);
+        foreach (var view in _pictures.Values) view.Dispose();
+        _pictures.Clear();
         foreach (var mesh in Meshes) { mesh.Vertices.Dispose(); mesh.Indices.Dispose(); }
         Meshes.Clear();
         _context.ClearState();
