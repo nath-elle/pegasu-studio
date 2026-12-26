@@ -455,12 +455,12 @@ public sealed class PaintSession
 
     /// <summary>Paints a run of stroke segments over the triangles of one texture.</summary>
     public void Paint(PaintDocument doc, IReadOnlyList<GpuMesh> meshes, IReadOnlyList<Segment> segments, Color color,
-        float opacity, float hardness, bool erase, bool top = false)
+        float opacity, float hardness, bool erase, bool onTop = false)
     {
         if (!Painting || segments.Count == 0) return;
         const int tile = PaintDocument.Tile, block = 16;
         var layer = ActiveLayer;
-        var buffers = top ? layer.Top : layer.Data;
+        var buffers = onTop ? layer.Top : layer.Data;
         if (erase && !buffers.ContainsKey(doc.TextureName)) return;
         byte[]? target = null;
         int width = doc.Width, height = doc.Height, columns = doc.Columns;
@@ -470,7 +470,7 @@ public sealed class PaintSession
         var touching = new List<int>();
         var near = new List<int>();
         var dirty = new HashSet<int>();
-        _stroke.TryGetValue((doc, top), out var touched);
+        _stroke.TryGetValue((doc, onTop), out var touched);
         var current = -1;
         (byte[] Before, byte[] Mask) store = default;
 
@@ -563,7 +563,7 @@ public sealed class PaintSession
                             if (index != current)
                             {
                                 target ??= DataOf(buffers, doc);
-                                if (touched == null) _stroke[(doc, top)] = touched = new Touched { Document = doc, Buffer = target };
+                                if (touched == null) _stroke[(doc, onTop)] = touched = new Touched { Document = doc, Buffer = target };
                                 if (!touched.Tiles.TryGetValue(index, out store))
                                     touched.Tiles[index] = store = (Snapshot(target, doc, index), new byte[tile * tile]);
                                 current = index;
