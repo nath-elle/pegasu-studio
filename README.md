@@ -2,8 +2,13 @@
 
 Editor de skins para Assetto Corsa (Windows). / Assetto Corsa skin editor (Windows).
 
+## Versão 0.5.2
+- Borracha de objetos (O) e recorte com pincel (C): apagam ou mantêm só partes de uma forma ou imagem, sem tocar na pintura
+- Pincel e objetos na mesma camada
+- 0.5.1: corrige o fechamento do programa com imagens grandes; GIF fora dos formatos
+
 ## Versão 0.5
-- Inventário: importar imagens ou uma pasta inteira (PNG, JPG, BMP, GIF, TIFF, ICO, WEBP, TGA, PSD, DDS DXT), exportar e remover; aba de formas
+- Inventário: importar imagens ou uma pasta inteira (PNG, JPG, BMP, TIFF, ICO, WEBP, TGA, PSD, DDS DXT), exportar e remover; aba de formas
 - Formas e imagens viram objetos editáveis: mover, redimensionar, girar, espelhar, duplicar e apagar, com valores exatos (ferramenta Ajustar, tecla T)
 - Vista 2D da textura em tempo real
 - Janelas redimensionáveis por todos os lados; janela de cor se reorganiza conforme o tamanho
