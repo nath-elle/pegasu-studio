@@ -8,7 +8,7 @@ using System.Windows.Media;
 
 namespace PegasuStudio;
 
-public enum Tool { Navigate, Brush, Eraser, Picker, Rectangle, Square, Triangle, Circle, Image, Transform }
+public enum Tool { Navigate, Brush, Eraser, Picker, Rectangle, Square, Triangle, Circle, Image, Transform, ObjectEraser, Cut }
 
 /// <summary>A brush mark or shape placed on the car surface.</summary>
 public readonly record struct Stamp(Vector3 Center, Vector3 Normal, Vector3 Right, Vector3 Up,
@@ -53,6 +53,7 @@ public sealed record Decal
     public float Height { get; init; }
     public bool Flip { get; init; }
     public IReadOnlyList<int>? Parts { get; init; } // only these parts of the car
+    public ObjectMask? Mask { get; init; }       // which parts of the object show
 
     public Stamp ToStamp()
     {
@@ -66,6 +67,87 @@ public sealed record Decal
         }
         return new Stamp(Center, Normal, right, up, Shape, Width / 2, Height / 2);
     }
+}
+
+/// <summary>Which parts of an object show, kept in the object's own space: it moves and grows with it.</summary>
+public sealed class ObjectMask
+{
+    public readonly int Width, Height;
+    public readonly byte[] Data; // 0 hidden .. 255 visible; row 0 is the bottom of the object
+
+    public ObjectMask(int width, int height, byte[] data) => (Width, Height, Data) = (width, height, data);
+
+    public static ObjectMask For(Decal decal, byte fill)
+    {
+        var long_ = MathF.Max(decal.Width, decal.Height);
+        int w = Math.Max(16, (int)(1024 * decal.Width / long_)), h = Math.Max(16, (int)(1024 * decal.Height / long_));
+        var data = new byte[w * h];
+        Array.Fill(data, fill);
+        return new ObjectMask(w, h, data);
+    }
+
+    public ObjectMask Clone() => new(Width, Height, (byte[])Data.Clone());
+
+    public float Sample(float u, float v)
+    {
+        var x = Math.Clamp(u * Width - 0.5f, 0, Width - 1);
+        var y = Math.Clamp(v * Height - 0.5f, 0, Height - 1);
+        int x0 = (int)x, y0 = (int)y, x1 = Math.Min(x0 + 1, Width - 1), y1 = Math.Min(y0 + 1, Height - 1);
+        float tx = x - x0, ty = y - y0;
+        var bottom = Data[y0 * Width + x0] * (1 - tx) + Data[y0 * Width + x1] * tx;
+        var top = Data[y1 * Width + x0] * (1 - tx) + Data[y1 * Width + x1] * tx;
+        return (bottom * (1 - ty) + top * ty) / 255f;
+    }
+
+    /// <summary>Whether a brush step comes near the object, on the same side of the car.</summary>
+    public static bool Reaches(Decal decal, in Segment segment)
+    {
+        var s = decal.ToStamp();
+        var radius = segment.Stamp.HalfWidth;
+        return segment.DistanceTo(s.Center, out var offset) <= s.Reach + radius
+            && MathF.Abs(Vector3.Dot(offset, s.Normal)) <= s.Depth + radius
+            && Vector3.Dot(segment.Stamp.Normal, s.Normal) > 0;
+    }
+
+    /// <summary>Shows or hides what a brush step passes over. True when something changed.</summary>
+    public bool Brush(Decal decal, in Segment segment, float hardness, float opacity, bool hide)
+    {
+        var s = decal.ToStamp();
+        var center = s.Center;
+        Vector2 Local(Vector3 p) => new(Vector3.Dot(p - center, s.Right), Vector3.Dot(p - center, s.Up));
+        Vector2 a = Local(segment.From), b = Local(segment.Stamp.Center);
+        var radius = segment.Stamp.HalfWidth;
+        float cellX = decal.Width / Width, cellY = decal.Height / Height;
+        var soft = MathF.Max((1 - hardness) * radius, MathF.Max(cellX, cellY));
+        int left = Math.Max(0, (int)((MathF.Min(a.X, b.X) - radius) / cellX + Width / 2f) - 1);
+        int right = Math.Min(Width - 1, (int)((MathF.Max(a.X, b.X) + radius) / cellX + Width / 2f) + 1);
+        int low = Math.Max(0, (int)((MathF.Min(a.Y, b.Y) - radius) / cellY + Height / 2f) - 1);
+        int high = Math.Min(Height - 1, (int)((MathF.Max(a.Y, b.Y) + radius) / cellY + Height / 2f) + 1);
+        var sweep = b - a;
+        var length = sweep.LengthSquared();
+        var changed = false;
+        for (var y = low; y <= high; y++)
+        for (var x = left; x <= right; x++)
+        {
+            var p = new Vector2((x + 0.5f - Width / 2f) * cellX, (y + 0.5f - Height / 2f) * cellY);
+            var along = length > 0 ? Math.Clamp(Vector2.Dot(p - a, sweep) / length, 0, 1) : 1;
+            var cover = Math.Clamp((radius - Vector2.Distance(p, a + sweep * along)) / soft, 0, 1) * opacity;
+            if (cover <= 0) continue;
+            var at = y * Width + x;
+            var value = (byte)((hide ? 1 - cover : cover) * 255 + 0.5f);
+            if (hide ? value >= Data[at] : value <= Data[at]) continue;
+            Data[at] = value;
+            changed = true;
+        }
+        return changed;
+    }
+}
+
+// The pixels of one object in one tile, and where in the object each of them comes from.
+internal sealed class RasterTile
+{
+    public readonly byte[] Pixels = new byte[PaintDocument.Tile * PaintDocument.Tile * 4];
+    public readonly ushort[] Uv = new ushort[PaintDocument.Tile * PaintDocument.Tile * 2];
 }
 
 /// <summary>Where a decal lands: one texture, the parts that use it and the picture, if any.</summary>
@@ -86,7 +168,10 @@ public sealed class Layer
     public readonly Dictionary<string, byte[]> Raster = new(StringComparer.OrdinalIgnoreCase);
     public readonly Dictionary<string, HashSet<int>> RasterTiles = new(StringComparer.OrdinalIgnoreCase);
 
-    public bool Has(string texture) => Data.ContainsKey(texture) || Raster.ContainsKey(texture);
+    // Brush paint added after the objects: it stays above them, in the same layer.
+    public readonly Dictionary<string, byte[]> Top = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool Has(string texture) => Data.ContainsKey(texture) || Raster.ContainsKey(texture) || Top.ContainsKey(texture);
 }
 
 /// <summary>One texture of the car being painted.</summary>
@@ -179,7 +264,7 @@ public sealed class PaintDocument
     }
 
     // True when the whole texture has to change between the tinted and the fixed-colour form.
-    private bool Rebake((byte[] Data, float Opacity)[] active)
+    private bool Rebake(Stack[] active)
     {
         var baked = Tinted && active.Length > 0;
         if (baked == _baked) return false;
@@ -187,20 +272,34 @@ public sealed class PaintDocument
         return true;
     }
 
-    // The brush pixels of each layer, with its objects on top.
-    private (byte[] Data, float Opacity)[] Visible(IReadOnlyList<Layer> layers)
+    // What one layer holds for this texture, from bottom to top.
+    private readonly record struct Stack(byte[]? Paint, byte[]? Objects, byte[]? Top, float Opacity);
+
+    private Stack[] Visible(IReadOnlyList<Layer> layers)
     {
-        var result = new List<(byte[], float)>();
+        var result = new List<Stack>();
         foreach (var layer in layers)
         {
-            if (!layer.Visible || layer.Opacity <= 0) continue;
-            if (layer.Data.TryGetValue(TextureName, out var brush)) result.Add((brush, (float)layer.Opacity));
-            if (layer.Raster.TryGetValue(TextureName, out var objects)) result.Add((objects, (float)layer.Opacity));
+            if (!layer.Visible || layer.Opacity <= 0 || !layer.Has(TextureName)) continue;
+            result.Add(new Stack(layer.Data.GetValueOrDefault(TextureName), layer.Raster.GetValueOrDefault(TextureName),
+                layer.Top.GetValueOrDefault(TextureName), (float)layer.Opacity));
         }
         return result.ToArray();
     }
 
-    private void Row(int y, Int32Rect area, (byte[] Data, float Opacity)[] layers)
+    private static void Add(byte[]? source, int at, ref float b, ref float g, ref float r, ref float a)
+    {
+        if (source == null || source[at + 3] == 0) return;
+        var top = source[at + 3] / 255f;
+        var under = a * (1 - top);
+        var sum = top + under;
+        b = (source[at] * top + b * under) / sum;
+        g = (source[at + 1] * top + g * under) / sum;
+        r = (source[at + 2] * top + r * under) / sum;
+        a = sum;
+    }
+
+    private void Row(int y, Int32Rect area, Stack[] layers)
     {
         for (var x = area.X; x < area.X + area.Width; x++)
         {
@@ -217,14 +316,18 @@ public sealed class PaintDocument
                 tg = _tintG + (1 - _tintG) * keep;
                 tr = _tintR + (1 - _tintR) * keep;
             }
-            foreach (var (data, opacity) in layers)
+            foreach (var layer in layers)
             {
-                var cover = data[at + 3] / 255f * opacity;
+                float pb = 0, pg = 0, pr = 0, pa = 0;
+                Add(layer.Paint, at, ref pb, ref pg, ref pr, ref pa);
+                Add(layer.Objects, at, ref pb, ref pg, ref pr, ref pa);
+                Add(layer.Top, at, ref pb, ref pg, ref pr, ref pa);
+                var cover = pa * layer.Opacity;
                 if (cover <= 0) continue;
                 // Blends what is seen on the car, so soft edges never turn pale.
-                b = Mix(b, data[at] * shade, ref tb, cover);
-                g = Mix(g, data[at + 1] * shade, ref tg, cover);
-                r = Mix(r, data[at + 2] * shade, ref tr, cover);
+                b = Mix(b, pb * shade, ref tb, cover);
+                g = Mix(g, pg * shade, ref tg, cover);
+                r = Mix(r, pr * shade, ref tr, cover);
                 a += (255 - a) * cover;
             }
             if (_baked)
@@ -315,6 +418,7 @@ public sealed class PaintSession
     private sealed class Touched
     {
         public required PaintDocument Document;
+        public required byte[] Buffer;
         public readonly Dictionary<int, (byte[] Before, byte[] Mask)> Tiles = new();
     }
 
@@ -326,7 +430,7 @@ public sealed class PaintSession
     public int Position { get; private set; }
     public IEnumerable<string> HistoryLabels => _history.Select(h => h.Label);
 
-    private readonly Dictionary<PaintDocument, Touched> _stroke = new();
+    private readonly Dictionary<(PaintDocument, bool), Touched> _stroke = new();
     private Layer? _newLayer;
 
     public PaintSession() => Layers.Add(new Layer { Name = L.T("Camada 1", "Layer 1") });
@@ -351,12 +455,13 @@ public sealed class PaintSession
 
     /// <summary>Paints a run of stroke segments over the triangles of one texture.</summary>
     public void Paint(PaintDocument doc, IReadOnlyList<GpuMesh> meshes, IReadOnlyList<Segment> segments, Color color,
-        float opacity, float hardness, bool erase)
+        float opacity, float hardness, bool erase, bool top = false)
     {
         if (!Painting || segments.Count == 0) return;
         const int tile = PaintDocument.Tile, block = 16;
         var layer = ActiveLayer;
-        if (erase && !layer.Data.ContainsKey(doc.TextureName)) return;
+        var buffers = top ? layer.Top : layer.Data;
+        if (erase && !buffers.ContainsKey(doc.TextureName)) return;
         byte[]? target = null;
         int width = doc.Width, height = doc.Height, columns = doc.Columns;
         var bounds = segments.Select(s => (Segment: s, s.Low, s.High, s.Reach)).ToArray();
@@ -365,7 +470,7 @@ public sealed class PaintSession
         var touching = new List<int>();
         var near = new List<int>();
         var dirty = new HashSet<int>();
-        _stroke.TryGetValue(doc, out var touched);
+        _stroke.TryGetValue((doc, top), out var touched);
         var current = -1;
         (byte[] Before, byte[] Mask) store = default;
 
@@ -457,8 +562,8 @@ public sealed class PaintSession
                             var index = ty / tile * columns + tx / tile;
                             if (index != current)
                             {
-                                if (touched == null) _stroke[doc] = touched = new Touched { Document = doc };
-                                target ??= DataOf(layer, doc);
+                                target ??= DataOf(buffers, doc);
+                                if (touched == null) _stroke[(doc, top)] = touched = new Touched { Document = doc, Buffer = target };
                                 if (!touched.Tiles.TryGetValue(index, out store))
                                     touched.Tiles[index] = store = (Snapshot(target, doc, index), new byte[tile * tile]);
                                 current = index;
@@ -476,10 +581,10 @@ public sealed class PaintSession
         if (dirty.Count > 0) doc.Compose(dirty, Layers);
     }
 
-    private static byte[] DataOf(Layer layer, PaintDocument doc)
+    private static byte[] DataOf(Dictionary<string, byte[]> buffers, PaintDocument doc)
     {
-        if (!layer.Data.TryGetValue(doc.TextureName, out var data))
-            layer.Data[doc.TextureName] = data = new byte[doc.Width * doc.Height * 4];
+        if (!buffers.TryGetValue(doc.TextureName, out var data))
+            buffers[doc.TextureName] = data = new byte[doc.Width * doc.Height * 4];
         return data;
     }
 
@@ -520,8 +625,8 @@ public sealed class PaintSession
         var pieces = _stroke.Values.SelectMany(t => t.Tiles.Select(pair =>
         {
             var area = t.Document.TileRect(pair.Key);
-            var now = Snapshot(layer.Data[t.Document.TextureName], t.Document, pair.Key);
-            return (t.Document, Area: area, Old: Shrink(pair.Value.Before, area), New: Shrink(now, area));
+            var now = Snapshot(t.Buffer, t.Document, pair.Key);
+            return (t.Document, t.Buffer, Area: area, Old: Shrink(pair.Value.Before, area), New: Shrink(now, area));
         })).ToList();
         _stroke.Clear();
 
@@ -537,7 +642,7 @@ public sealed class PaintSession
             if (added != null && redo) { Layers.Insert(Math.Min(at, Layers.Count), added); Active = at; }
             foreach (var p in pieces)
             {
-                Paste(layer.Data[p.Document.TextureName], p.Document.Width, p.Area, redo ? p.New : p.Old);
+                Paste(p.Buffer, p.Document.Width, p.Area, redo ? p.New : p.Old);
                 p.Document.Compose(p.Area, Layers);
             }
             if (added != null && !redo)
@@ -605,6 +710,63 @@ public sealed class PaintSession
     /// <summary>Finds the textures and parts an object covers.</summary>
     public Func<Decal, IEnumerable<DecalTarget>>? Resolve;
 
+    /// <summary>Object being cut: what is not kept yet shows faintly.</summary>
+    public (Layer Layer, int Index)? Ghost;
+
+    // While a mask is being painted, the objects are not computed again for every step.
+    private Dictionary<Decal, List<(PaintDocument, Dictionary<int, RasterTile>)>>? _cache;
+    public bool Caching { set => _cache = value ? _cache ?? new() : null; }
+
+    private List<(PaintDocument, Dictionary<int, RasterTile>)> TilesOf(Decal decal)
+    {
+        var key = decal with { Mask = null };
+        if (_cache != null && _cache.TryGetValue(key, out var known)) return known;
+        var result = new List<(PaintDocument, Dictionary<int, RasterTile>)>();
+        if (Resolve != null)
+            foreach (var target in Resolve(decal))
+            {
+                var tiles = Rasterize(decal, target);
+                if (tiles.Count > 0) result.Add((target.Document, tiles));
+            }
+        if (_cache != null) _cache[key] = result;
+        return result;
+    }
+
+    /// <summary>Whether a new object would land on brush paint that sits above the other objects.</summary>
+    public bool CoversTopPaint(Layer layer, Decal decal)
+    {
+        if (layer.Top.Count == 0) return false;
+        foreach (var (doc, tiles) in TilesOf(decal))
+        {
+            if (!layer.Top.TryGetValue(doc.TextureName, out var top)) continue;
+            foreach (var (index, tile) in tiles)
+            {
+                var r = doc.TileRect(index);
+                for (var y = 0; y < r.Height; y++)
+                for (var x = 0; x < r.Width; x++)
+                    if (tile.Pixels[(y * PaintDocument.Tile + x) * 4 + 3] > 0 && top[((r.Y + y) * doc.Width + r.X + x) * 4 + 3] > 0)
+                        return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>One history step for object changes that are already in place.</summary>
+    public void CommitObjects(Dictionary<Layer, List<Decal>> before, string label)
+    {
+        var after = before.Keys.ToDictionary(l => l, l => l.Objects.ToList());
+        void Set(Dictionary<Layer, List<Decal>> state)
+        {
+            foreach (var (layer, list) in state)
+            {
+                layer.Objects.Clear();
+                layer.Objects.AddRange(list);
+                Refresh(layer);
+            }
+        }
+        Add(label, () => Set(before), () => Set(after));
+    }
+
     /// <summary>Draws the objects of a layer again.</summary>
     public void Refresh(Layer layer)
     {
@@ -623,21 +785,20 @@ public sealed class PaintSession
             tiles.Clear();
         }
 
-        foreach (var decal in layer.Objects)
+        for (var i = 0; i < layer.Objects.Count; i++)
         {
-            if (!decal.Visible || Resolve == null) continue;
-            foreach (var target in Resolve(decal))
+            var decal = layer.Objects[i];
+            if (!decal.Visible) continue;
+            var ghost = Ghost is { } g && g.Layer == layer && g.Index == i ? 0.3f : 0;
+            foreach (var (doc, tiles) in TilesOf(decal))
             {
-                var doc = target.Document;
-                var pixels = Rasterize(decal, target);
-                if (pixels.Count == 0) continue;
                 if (!layer.Raster.TryGetValue(doc.TextureName, out var raster))
                     layer.Raster[doc.TextureName] = raster = new byte[doc.Width * doc.Height * 4];
                 if (!layer.RasterTiles.TryGetValue(doc.TextureName, out var used))
                     layer.RasterTiles[doc.TextureName] = used = new HashSet<int>();
-                foreach (var (index, tile) in pixels)
+                foreach (var (index, tile) in tiles)
                 {
-                    Composite(raster, doc, index, tile);
+                    Composite(raster, doc, index, tile, decal.Mask, ghost);
                     used.Add(index);
                     Dirty(doc).Add(index);
                 }
@@ -657,7 +818,7 @@ public sealed class PaintSession
     }
 
     // The object alone, in tiles of straight-alpha BGRA. Where UV seams overlap, the strongest value wins.
-    private static Dictionary<int, byte[]> Rasterize(Decal decal, DecalTarget target)
+    private static Dictionary<int, RasterTile> Rasterize(Decal decal, DecalTarget target)
     {
         const int tile = PaintDocument.Tile, block = 16;
         var doc = target.Document;
@@ -666,10 +827,10 @@ public sealed class PaintSession
         var reach = s.Reach;
         var low = s.Center - new Vector3(reach);
         var high = s.Center + new Vector3(reach);
-        var result = new Dictionary<int, byte[]>();
+        var result = new Dictionary<int, RasterTile>();
         int width = doc.Width, height = doc.Height;
         var colour = new Vector3(decal.Color & 255, (decal.Color >> 8) & 255, (decal.Color >> 16) & 255); // B, G, R
-        byte[] store = Array.Empty<byte>();
+        RasterTile store = null!;
         var current = -1;
 
         static bool Apart(Vector3 aLow, Vector3 aHigh, Vector3 bLow, Vector3 bHigh) =>
@@ -747,16 +908,19 @@ public sealed class PaintSession
                             var index = ty / tile * doc.Columns + tx / tile;
                             if (index != current)
                             {
-                                if (!result.TryGetValue(index, out var found)) result[index] = found = new byte[tile * tile * 4];
+                                if (!result.TryGetValue(index, out var found)) result[index] = found = new RasterTile();
                                 store = found;
                                 current = index;
                             }
                             var at = (ty % tile * tile + tx % tile) * 4;
-                            if (value <= store[at + 3]) continue;
-                            store[at] = (byte)(paint.X + 0.5f);
-                            store[at + 1] = (byte)(paint.Y + 0.5f);
-                            store[at + 2] = (byte)(paint.Z + 0.5f);
-                            store[at + 3] = value;
+                            var pixels = store.Pixels;
+                            if (value <= pixels[at + 3]) continue;
+                            pixels[at] = (byte)(paint.X + 0.5f);
+                            pixels[at + 1] = (byte)(paint.Y + 0.5f);
+                            pixels[at + 2] = (byte)(paint.Z + 0.5f);
+                            pixels[at + 3] = value;
+                            store.Uv[at / 2] = (ushort)(Math.Clamp(lx / (2 * s.HalfWidth) + 0.5f, 0, 1) * 65535);
+                            store.Uv[at / 2 + 1] = (ushort)(Math.Clamp(ly / (2 * s.HalfHeight) + 0.5f, 0, 1) * 65535);
                         }
                     }
                 }
@@ -765,19 +929,23 @@ public sealed class PaintSession
         return result;
     }
 
-    private static void Composite(byte[] raster, PaintDocument doc, int index, byte[] tile)
+    private static void Composite(byte[] raster, PaintDocument doc, int index, RasterTile tile, ObjectMask? mask, float ghost)
     {
         var r = doc.TileRect(index);
+        var pixels = tile.Pixels;
         for (var y = 0; y < r.Height; y++)
         for (var x = 0; x < r.Width; x++)
         {
             var from = (y * PaintDocument.Tile + x) * 4;
-            if (tile[from + 3] == 0) continue;
+            if (pixels[from + 3] == 0) continue;
+            var show = mask == null ? (ghost > 0 ? 0 : 1)
+                : mask.Sample(tile.Uv[from / 2] / 65535f, tile.Uv[from / 2 + 1] / 65535f);
+            var top = pixels[from + 3] / 255f * MathF.Max(show, ghost);
+            if (top <= 0) continue;
             var to = ((r.Y + y) * doc.Width + r.X + x) * 4;
-            var top = tile[from + 3] / 255f;
             var under = raster[to + 3] / 255f * (1 - top);
             var result = top + under;
-            for (var k = 0; k < 3; k++) raster[to + k] = (byte)((tile[from + k] * top + raster[to + k] * under) / result + 0.5f);
+            for (var k = 0; k < 3; k++) raster[to + k] = (byte)((pixels[from + k] * top + raster[to + k] * under) / result + 0.5f);
             raster[to + 3] = (byte)(result * 255 + 0.5f);
         }
     }

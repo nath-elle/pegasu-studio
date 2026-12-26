@@ -13,7 +13,7 @@ namespace PegasuStudio;
 public partial class CarView
 {
     private Tool _tool = Tool.Brush;
-    private bool _isolate, _painting, _shapeLayer = true;
+    private bool _isolate, _painting, _shapeLayer;
     private readonly HashSet<GpuMesh> _chosen = new();
     private readonly List<Point> _trail = new();
     private Point _before;
@@ -160,9 +160,18 @@ public partial class CarView
     private void Apply(IReadOnlyList<Segment> segments)
     {
         if (segments.Count == 0) return;
+        if (IsMaskTool(_tool)) { ApplyMask(segments); return; }
+        var layer = _session.ActiveLayer;
+        var erase = _tool == Tool.Eraser;
+        // In a layer with objects the brush paints above them; the eraser takes paint from above and below.
+        var above = layer.Objects.Count > 0 || layer.Top.Count > 0;
         foreach (var (doc, meshes) in Targets(segments).ToList())
-            _session.Paint(doc, meshes, segments, _color, (float)_opacity,
-                _tool is Tool.Brush or Tool.Eraser ? (float)_hardness : 1, _tool == Tool.Eraser);
+        {
+            if (above || erase)
+                _session.Paint(doc, meshes, segments, _color, (float)_opacity, (float)_hardness, erase, true);
+            if (!above || erase)
+                _session.Paint(doc, meshes, segments, _color, (float)_opacity, (float)_hardness, erase);
+        }
         _redraw = true;
     }
 
@@ -170,6 +179,7 @@ public partial class CarView
     {
         if (_tool == Tool.Navigate || _renderer == null) return false;
         if (_tool == Tool.Transform) return Grab(at);
+        if (IsMaskTool(_tool)) return MaskDown(at);
         if (_tool == Tool.Picker)
         {
             if (Raycast(at, m => m.Diffuse != null) is { } picked && DocumentFor(picked.Mesh.Diffuse!) is { } source)
@@ -188,10 +198,7 @@ public partial class CarView
         if (_tool is Tool.Brush or Tool.Eraser)
         {
             var stamp = StampAt(hit);
-            // Objects sit above brush paint, so painting over them needs a layer of its own.
-            _session.Begin(_tool == Tool.Brush && _session.ActiveLayer.Objects.Count > 0
-                ? new Layer { Name = $"{ToolName(Tool.Brush)} {_session.Layers.Count}", Color = Argb(_color) }
-                : null);
+            _session.Begin();
             _painting = true;
             _lastPoint = stamp.Center;
             _lastPaint = _before = at;
@@ -249,7 +256,8 @@ public partial class CarView
         FlushStroke();
         _painting = false;
         _lastPoint = null;
-        _session.End(ToolName(_tool));
+        if (_maskBefore != null) EndMaskStroke();
+        else _session.End(ToolName(_tool));
         _changedSinceAutosave = true;
         FillLayers();
     }
@@ -265,7 +273,7 @@ public partial class CarView
             {
                 Active = true,
                 Stamp = StampAt(hit),
-                Color = _tool == Tool.Eraser ? Vector3.One : new Vector3(_color.R, _color.G, _color.B) / 255,
+                Color = _tool == Tool.Eraser || IsMaskTool(_tool) ? Vector3.One : new Vector3(_color.R, _color.G, _color.B) / 255,
                 Picture = _tool == Tool.Image ? _picture : null,
                 Opacity = (float)_opacity
             };
@@ -395,6 +403,9 @@ public partial class CarView
             else if (e.Key == Key.I) SetTool(Tool.Picker);
             else if (e.Key == Key.P) SetTool(Tool.Navigate);
             else if (e.Key == Key.T) SetTool(Tool.Transform);
+            else if (e.Key == Key.O) SetTool(Tool.ObjectEraser);
+            else if (e.Key == Key.C) SetTool(Tool.Cut);
+            else if (e.Key == Key.Enter && _tool == Tool.Cut) FinishCut();
             else if (e.Key == Key.OemOpenBrackets) SetSize(_size * 0.87);
             else if (e.Key == Key.Oem6) SetSize(_size * 1.15);
             else return;

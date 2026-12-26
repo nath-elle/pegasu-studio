@@ -53,6 +53,8 @@ public static class Ui
         Tool.Picker => "M14,4 L20,10 M17,7 L7,17 L3,21 L4,16 L14,6 M15,3 C19,0 24,5 21,9",
         Tool.Image => "M3,4 L21,4 L21,20 L3,20 Z M5,18 L10,11 L14,16 L16,13 L19,18 M16,7 L17,8",
         Tool.Transform => "M12,2 L12,22 M2,12 L22,12 M9,5 L12,2 L15,5 M9,19 L12,22 L15,19 M5,9 L2,12 L5,15 M19,9 L22,12 L19,15",
+        Tool.ObjectEraser => "M3,16 L13,5 L21,12 L13,21 L8,21 Z M8,11 L16,18 M2,2 L8,2 L8,8 L2,8 Z",
+        Tool.Cut => "M6,3 L16,16 M18,3 L8,16 M6,19 m-3,0 a3,3 0 1 0 6,0 a3,3 0 1 0 -6,0 M18,19 m-3,0 a3,3 0 1 0 6,0 a3,3 0 1 0 -6,0",
         Tool.Rectangle => "M2,6 L22,6 L22,18 L2,18 Z",
         Tool.Square => "M4,4 L20,4 L20,20 L4,20 Z",
         Tool.Triangle => "M12,3 L22,20 L2,20 Z",

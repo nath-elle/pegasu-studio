@@ -89,7 +89,8 @@ public partial class CarView
             Height = stamp.HalfHeight * 2,
             Parts = _isolate ? _chosen.Select(m => _renderer!.Meshes.IndexOf(m)).ToArray() : null
         };
-        if (_shapeLayer)
+        // Above paint that already covers this spot, the object needs a layer of its own.
+        if (_shapeLayer || _session.CoversTopPaint(_session.ActiveLayer, decal))
         {
             var layer = new Layer { Name = $"{name} {_session.Layers.Count}", Icon = _tool, Color = Argb(_color) };
             layer.Objects.Add(decal);
@@ -102,6 +103,7 @@ public partial class CarView
         _preview.Active = false;
         FillLayers();
         FillAdjust();
+        if (_cutOnPlace) SetTool(Tool.Cut);
     }
 
     private IEnumerable<DecalTarget> Resolve(Decal decal)
@@ -144,7 +146,11 @@ public partial class CarView
                 var s = decal.ToStamp();
                 var d = hit.Point - s.Center;
                 if (MathF.Abs(Vector3.Dot(d, s.Normal)) > s.Depth || MathF.Abs(Vector3.Dot(hit.Normal, s.Normal)) < 0.15f) continue;
-                if (s.Distance(Vector3.Dot(d, s.Right), Vector3.Dot(d, s.Up)) <= 0.005f) return (layer, i);
+                float x = Vector3.Dot(d, s.Right), y = Vector3.Dot(d, s.Up);
+                if (s.Distance(x, y) > 0.005f) continue;
+                // Parts that were erased or cut away cannot be clicked.
+                if (decal.Mask != null && decal.Mask.Sample(x / decal.Width + 0.5f, y / decal.Height + 0.5f) < 0.1f) continue;
+                return (layer, i);
             }
         }
         return null;
@@ -368,6 +374,7 @@ public partial class CarView
             L.T("Vira a imagem na horizontal", "Flips the image horizontally")));
         actions.Children.Add(Ui.Button(L.T("Usar cor atual", "Use current colour"), () => Edit(d => d with { Color = Argb(_color) }, true)));
         actions.Children.Add(Ui.Button(L.T("Mostrar/ocultar", "Show/hide"), () => Edit(d => d with { Visible = !d.Visible }, true)));
+        actions.Children.Add(Ui.Button(L.T("Recortar com pincel", "Cut out with brush"), () => SetTool(Tool.Cut), false, "C"));
         actions.Children.Add(Ui.Button(L.T("Duplicar", "Duplicate"), DuplicateSelected, false, "Ctrl+D"));
         actions.Children.Add(Ui.Button(L.T("Apagar", "Delete"), DeleteSelected, false, "Delete"));
         _adjustBody.Children.Add(actions);

@@ -252,8 +252,8 @@ public partial class CarView
     }
 
     private void ShowHelp() => MessageBox.Show(L.T(
-        "Pintar / escolher peça: botão esquerdo\nGirar: botão direito\nArrastar a câmera: botão do meio\nVoar: W A S D Q E (Shift rápido, Ctrl devagar)\nRecentrar: R ou duplo clique no vazio\n1ª/3ª pessoa: V\n\nPincel: B   Borracha: X   Conta-gotas: I   Selecionar peça: P\nTamanho: Ctrl+scroll ou [ ]\nLargura da forma: Shift+scroll\nGirar a forma: Alt+scroll\nAjustar objeto: T (arraste para mover; setas para ajuste fino; Delete; Ctrl+D duplica)\nZoom (FOV): Ctrl+scroll com a ferramenta Selecionar peça\nDesfazer / refazer: Ctrl+Z / Ctrl+Y",
-        "Paint / choose part: left button\nRotate: right button\nPan: middle button\nFly: W A S D Q E (Shift fast, Ctrl slow)\nRecentre: R or double click on empty space\n1st/3rd person: V\n\nBrush: B   Eraser: X   Picker: I   Select part: P\nSize: Ctrl+scroll or [ ]\nShape width: Shift+scroll\nRotate shape: Alt+scroll\nAdjust object: T (drag to move; arrows nudge; Delete; Ctrl+D duplicates)\nZoom (FOV): Ctrl+scroll with the Select part tool\nUndo / redo: Ctrl+Z / Ctrl+Y"), "PEGASU Studio");
+        "Pintar / escolher peça: botão esquerdo\nGirar: botão direito\nArrastar a câmera: botão do meio\nVoar: W A S D Q E (Shift rápido, Ctrl devagar)\nRecentrar: R ou duplo clique no vazio\n1ª/3ª pessoa: V\n\nPincel: B   Borracha: X   Conta-gotas: I   Selecionar peça: P\nTamanho: Ctrl+scroll ou [ ]\nLargura da forma: Shift+scroll\nGirar a forma: Alt+scroll\nAjustar objeto: T (arraste para mover; setas para ajuste fino; Delete; Ctrl+D duplica)\nBorracha de objetos: O   Recortar objeto: C (Enter conclui)\nZoom (FOV): Ctrl+scroll com a ferramenta Selecionar peça\nDesfazer / refazer: Ctrl+Z / Ctrl+Y",
+        "Paint / choose part: left button\nRotate: right button\nPan: middle button\nFly: W A S D Q E (Shift fast, Ctrl slow)\nRecentre: R or double click on empty space\n1st/3rd person: V\n\nBrush: B   Eraser: X   Picker: I   Select part: P\nSize: Ctrl+scroll or [ ]\nShape width: Shift+scroll\nRotate shape: Alt+scroll\nAdjust object: T (drag to move; arrows nudge; Delete; Ctrl+D duplicates)\nObject eraser: O   Cut out object: C (Enter finishes)\nZoom (FOV): Ctrl+scroll with the Select part tool\nUndo / redo: Ctrl+Z / Ctrl+Y"), "PEGASU Studio");
 
     private void ToggleCamera()
     {
@@ -269,6 +269,8 @@ public partial class CarView
         Tool.Picker => L.T("Conta-gotas", "Picker"),
         Tool.Image => L.T("Imagem", "Image"),
         Tool.Transform => L.T("Ajustar objeto", "Adjust object"),
+        Tool.ObjectEraser => L.T("Borracha de objetos", "Object eraser"),
+        Tool.Cut => L.T("Recortar objeto", "Cut out object"),
         Tool.Rectangle => L.T("Retângulo", "Rectangle"),
         Tool.Square => L.T("Quadrado", "Square"),
         Tool.Triangle => L.T("Triângulo", "Triangle"),
@@ -278,7 +280,9 @@ public partial class CarView
     private void SetTool(Tool tool)
     {
         PaintUp();
+        var previous = _tool;
         _tool = tool;
+        MaskToolChanged(previous);
         _aspect = 1;
         _angle = 0;
         _preview.Active = false;
@@ -293,7 +297,7 @@ public partial class CarView
     {
         Toolbar.Children.Clear();
         // Shapes and images live in the inventory.
-        foreach (var tool in new[] { Tool.Navigate, Tool.Transform, Tool.Brush, Tool.Eraser, Tool.Picker })
+        foreach (var tool in new[] { Tool.Navigate, Tool.Transform, Tool.Brush, Tool.Eraser, Tool.ObjectEraser, Tool.Cut, Tool.Picker })
         {
             var button = Ui.Button(Ui.Shape(Ui.Icon(tool), Ui.Brush("#EAF4FF")), () => SetTool(tool), tool == _tool, ToolName(tool));
             button.Padding = new Thickness(8);
@@ -318,14 +322,21 @@ public partial class CarView
             _sizeText.Width = 54;
             _sizeText.Margin = new Thickness(8, 0, 0, 0);
             Options.Children.Add(Ui.Group(L.T("Tamanho", "Size"), _sizeSlider, _sizeText));
-            if (_tool is Tool.Brush or Tool.Eraser)
+            if (_tool is Tool.Brush or Tool.Eraser || IsMaskTool(_tool))
                 Options.Children.Add(Ui.Group(L.T("Dureza", "Hardness"), Ui.Slider(0, 1, _hardness, v => _hardness = v, 80)));
             Options.Children.Add(Ui.Group(L.T("Opacidade", "Opacity"), Ui.Slider(0.02, 1, _opacity, v => _opacity = v, 80)));
             if (IsStamp(_tool))
                 Options.Children.Add(Ui.Group("", Ui.Button(L.T("Cada objeto em nova camada", "New layer per object"),
-                    () => { _shapeLayer = !_shapeLayer; DrawOptions(); }, _shapeLayer)));
+                    () => { _shapeLayer = !_shapeLayer; DrawOptions(); }, _shapeLayer),
+                    Ui.Button(L.T("Recortar ao aplicar", "Cut out when placing"), () => { _cutOnPlace = !_cutOnPlace; DrawOptions(); }, _cutOnPlace)));
         }
-        if (_tool is not (Tool.Picker or Tool.Transform))
+        if (_tool == Tool.Cut)
+            Options.Children.Add(Ui.Group(L.T("Pincel", "Brush"),
+                Ui.Button(L.T("Manter", "Keep"), () => { _cutRemoves = false; DrawOptions(); }, !_cutRemoves),
+                Ui.Button(L.T("Tirar", "Remove"), () => { _cutRemoves = true; DrawOptions(); }, _cutRemoves),
+                Ui.Button(L.T("Mostrar tudo", "Show all"), ClearMask),
+                Ui.Button(L.T("Concluir (Enter)", "Done (Enter)"), FinishCut, true)));
+        if (_tool is not (Tool.Picker or Tool.Transform) && !IsMaskTool(_tool))
         {
             var parts = new List<UIElement>
             {
@@ -336,7 +347,7 @@ public partial class CarView
             else if (_isolate) parts.Add(Ui.Label(L.T("  clique numa peça", "  click a part")));
             Options.Children.Add(Ui.Group(L.T("Peças", "Parts"), parts.ToArray()));
         }
-        if (_tool is Tool.Navigate or Tool.Transform) return;
+        if (_tool is Tool.Navigate or Tool.Transform || IsMaskTool(_tool)) return;
 
         Options.Children.Add(Ui.Group("", Ui.Menu(L.T($"Textura {Settings.Current.PaintSize} px  ▾", $"Texture {Settings.Current.PaintSize} px  ▾"), () =>
             new[] { 1024, 2048, 4096, 8192 }.Select(size => (
@@ -595,7 +606,7 @@ public partial class CarView
                 line.Children.Add(Ui.Shape(Ui.Icon(decal.Shape), new SolidColorBrush(tint), 13));
                 line.Children.Add(new TextBlock
                 {
-                    Text = decal.Name + (decal.Visible ? "" : L.T("  (oculto)", "  (hidden)")), FontSize = 11,
+                    Text = decal.Name + (decal.Mask != null ? "  ✂" : "") + (decal.Visible ? "" : L.T("  (oculto)", "  (hidden)")), FontSize = 11,
                     Margin = new Thickness(7, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center
                 });
                 var item = new ListBoxItem { Content = line, Tag = (layer, o) };
@@ -730,11 +741,13 @@ public partial class CarView
 
     private void StartSession(PaintSession session)
     {
+        if (_tool == Tool.Cut) SetTool(Tool.Brush);
         _draft = null;
         _settle.Stop();
         _selectedLayer = null;
         _session = session;
         _session.Resolve = Resolve;
+        _session.Caching = IsMaskTool(_tool);
         _renderer?.SetSkin(SkinFolder);
         _unsupported.Clear();
         _changedSinceAutosave = false;
@@ -793,6 +806,7 @@ public partial class CarView
 
     private void SaveSkin()
     {
+        if (_tool == Tool.Cut) FinishCut(); // the faint preview must not go into the skin
         PaintUp();
         var name = _folderName.Text.Trim();
         try

@@ -100,9 +100,9 @@ public static class SkinFiles
 public sealed class ProjectFile
 {
     public sealed record LayerInfo(string Name, bool Visible, double Opacity, Tool Icon, uint Color, List<string> Textures,
-        List<DecalInfo>? Objects = null);
+        List<DecalInfo>? Objects = null, List<string>? Top = null);
     public sealed record DecalInfo(string Name, bool Visible, float Opacity, Tool Shape, string? Asset, uint Color,
-        float[] Center, float[] Normal, float[] Up, float Angle, float Width, float Height, bool Flip, List<int>? Parts);
+        float[] Center, float[] Normal, float[] Up, float Angle, float Width, float Height, bool Flip, List<int>? Parts, int MaskWidth = 0, int MaskHeight = 0);
 
     private static float[] Numbers(Vector3 v) => new[] { v.X, v.Y, v.Z };
     private static Vector3 Vector(float[] v) => new(v[0], v[1], v[2]);
@@ -112,11 +112,12 @@ public sealed class ProjectFile
 
     public static void Save(string path, string car, string? skin, string folder, Dictionary<string, string> ui, PaintSession session)
     {
-        var meta = new Meta(3, car, skin, folder, ui,
+        var meta = new Meta(4, car, skin, folder, ui,
             session.Documents.Values.Select(d => new TextureInfo(d.TextureName, d.Width, d.Height, d.Changed)).ToList(),
             session.Layers.Select(l => new LayerInfo(l.Name, l.Visible, l.Opacity, l.Icon, l.Color, l.Data.Keys.ToList(),
                 l.Objects.Select(o => new DecalInfo(o.Name, o.Visible, o.Opacity, o.Shape, o.Asset, o.Color, Numbers(o.Center),
-                    Numbers(o.Normal), Numbers(o.Up), o.Angle, o.Width, o.Height, o.Flip, o.Parts?.ToList())).ToList())).ToList());
+                    Numbers(o.Normal), Numbers(o.Up), o.Angle, o.Width, o.Height, o.Flip, o.Parts?.ToList(),
+                    o.Mask?.Width ?? 0, o.Mask?.Height ?? 0)).ToList(), l.Top.Keys.ToList())).ToList());
         var temporary = path + ".tmp";
         using (var zip = new ZipArchive(File.Create(temporary), ZipArchiveMode.Create))
         {
@@ -130,6 +131,18 @@ public sealed class ProjectFile
             }
             for (var l = 0; l < session.Layers.Count; l++)
             {
+                var top = meta.Layers[l].Top!;
+                for (var t = 0; t < top.Count; t++)
+                {
+                    using var s = zip.CreateEntry($"{l}/top{t}.bgra", CompressionLevel.Fastest).Open();
+                    s.Write(session.Layers[l].Top[top[t]]);
+                }
+                for (var o = 0; o < session.Layers[l].Objects.Count; o++)
+                {
+                    if (session.Layers[l].Objects[o].Mask is not { } mask) continue;
+                    using var s = zip.CreateEntry($"masks/{l}-{o}", CompressionLevel.Fastest).Open();
+                    s.Write(mask.Data);
+                }
                 var names = meta.Layers[l].Textures;
                 for (var t = 0; t < names.Count; t++)
                 {
@@ -153,7 +166,7 @@ public sealed class ProjectFile
         using var zip = ZipFile.OpenRead(path);
         Meta meta;
         using (var s = zip.GetEntry("project.json")!.Open()) meta = JsonSerializer.Deserialize<Meta>(s)!;
-        if (meta.Version is not (2 or 3))
+        if (meta.Version is not (2 or 3 or 4))
             throw new InvalidDataException(L.T("Este projeto é de uma versão antiga e não abre nesta.",
                 "This project is from an older version and cannot be opened by this one."));
 
@@ -188,15 +201,37 @@ public sealed class ProjectFile
                 s.ReadExactly(data);
                 layer.Data[doc.TextureName] = data;
             }
-            foreach (var o in info.Objects ?? new List<DecalInfo>())
+            var top = info.Top ?? new List<string>();
+            for (var t = 0; t < top.Count; t++)
+            {
+                if (!session.Documents.TryGetValue(top[t], out var doc)) continue;
+                var data = new byte[doc.Width * doc.Height * 4];
+                using var s = zip.GetEntry($"{l}/top{t}.bgra")!.Open();
+                s.ReadExactly(data);
+                layer.Top[doc.TextureName] = data;
+            }
+            var objects = info.Objects ?? new List<DecalInfo>();
+            for (var i = 0; i < objects.Count; i++)
+            {
+                var o = objects[i];
+                ObjectMask? mask = null;
+                if (o.MaskWidth is > 0 and <= 4096 && o.MaskHeight is > 0 and <= 4096 && zip.GetEntry($"masks/{l}-{i}") is { } stored)
+                {
+                    var data = new byte[o.MaskWidth * o.MaskHeight];
+                    using var s = stored.Open();
+                    s.ReadExactly(data);
+                    mask = new ObjectMask(o.MaskWidth, o.MaskHeight, data);
+                }
                 layer.Objects.Add(new Decal
                 {
+                    Mask = mask,
                     Name = o.Name, Visible = o.Visible, Opacity = o.Opacity, Shape = o.Shape, Color = o.Color,
                     // Never an arbitrary path: only what was unpacked above or is already in the inventory.
                     Asset = o.Asset == null ? null : names.GetValueOrDefault(o.Asset),
                     Center = Vector(o.Center), Normal = Vector(o.Normal), Up = Vector(o.Up), Angle = o.Angle,
                     Width = o.Width, Height = o.Height, Flip = o.Flip, Parts = o.Parts
                 });
+            }
             session.Layers.Add(layer);
         }
         if (session.Layers.Count == 0) session.Layers.Add(new Layer { Name = "1" });

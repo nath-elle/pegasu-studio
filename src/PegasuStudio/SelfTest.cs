@@ -186,6 +186,49 @@ public partial class CarView
         check(_session.HistoryLabels.Count() == _session.Position && SelectedDecal != null, "object dragged");
         Undo();
         check(Yellow(Seen(left)), "drag undone");
+        // Cut out: only what the brush passes over stays.
+        var above = left + new System.Windows.Vector(0, -0.14 * pixels);
+        check(Yellow(Seen(above)), "second probe is on the picture");
+        SetTool(Tool.Cut);
+        check(!Yellow(Seen(left)), "not yet kept parts are faint");
+        SetSize(0.1);
+        check(PaintDown(left), "cut brush starts");
+        PaintUp();
+        FinishCut();
+        check(Yellow(Seen(left)) && !Yellow(Seen(above)), "only the painted part stays");
+        Undo();
+        check(Yellow(Seen(above)), "cut undone");
+
+        // Object eraser: takes away from the object only.
+        SetTool(Tool.ObjectEraser);
+        PaintDown(left);
+        PaintUp();
+        check(!Yellow(Seen(left)) && Yellow(Seen(above)), "object eraser");
+        Undo();
+        check(Yellow(Seen(left)), "object eraser undone");
+
+        // Brush and eraser in the same layer as the object.
+        SetTool(Tool.Brush);
+        SetColor(Color.FromRgb(10, 200, 200), true);
+        var count = _session.Layers.Count;
+        PaintDown(left);
+        PaintUp();
+        check(_session.Layers.Count == count && Seen(left).Equals(Color.FromRgb(10, 200, 200)), "brush over object, same layer");
+        SetTool(Tool.Eraser);
+        SetSize(0.14);
+        PaintDown(left);
+        PaintUp();
+        check(Yellow(Seen(left)), "eraser leaves the object");
+        Undo();
+        Undo();
+        check(Yellow(Seen(left)), "paint undone");
+
+        // One erased spot stays for the project test.
+        SetTool(Tool.ObjectEraser);
+        SetSize(0.06);
+        PaintDown(above);
+        PaintUp();
+
         _redraw = true;
         await Task.Delay(600);
 
@@ -230,6 +273,7 @@ public partial class CarView
         Redo();
         Check(Red() == painted, "redo");
 
+        _shapeLayer = true;
         SetTool(Tool.Circle);
         _panels["view2d"].SetOpen(true);
         SetColor(Color.FromRgb(30, 110, 230), true);
@@ -285,6 +329,7 @@ public partial class CarView
         var objects = _session.Layers.Sum(l => l.Objects.Count);
         Check(LoadProject(project) && _session.Layers.Count == layers && _session.Layers.Sum(l => l.Objects.Count) == objects,
             "project reopened with its objects");
+        Check(_session.Layers.SelectMany(l => l.Objects).Any(o => o.Mask != null), "erased parts reopened");
         foreach (var size in new[] { 1024, 2048 }) SetResolution(size);
         ResetLayout();
         ApplyLanguage();
