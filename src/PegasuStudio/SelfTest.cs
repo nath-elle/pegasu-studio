@@ -109,8 +109,8 @@ public partial class CarView
         var bgra = new byte[64 * 32 * 4];
         for (var i = 0; i < 64 * 32; i++)
         {
-            var left = i % 64 < 32;
-            (bgra[i * 4 + 1], bgra[i * 4 + 2], bgra[i * 4 + 3]) = left ? ((byte)220, (byte)255, (byte)255) : ((byte)255, (byte)0, (byte)0);
+            var half = i % 64 < 32;
+            (bgra[i * 4 + 1], bgra[i * 4 + 2], bgra[i * 4 + 3]) = half ? ((byte)220, (byte)255, (byte)255) : ((byte)255, (byte)0, (byte)0);
         }
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(64, 32, 96, 96, PixelFormats.Bgra32, null, bgra, 256)));
