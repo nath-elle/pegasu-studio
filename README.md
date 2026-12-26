@@ -2,6 +2,13 @@
 
 Editor de skins para Assetto Corsa (Windows). / Assetto Corsa skin editor (Windows).
 
+## Versão 0.5
+- Inventário: importar imagens ou uma pasta inteira (PNG, JPG, BMP, GIF, TIFF, ICO, WEBP, TGA, PSD, DDS DXT), exportar e remover; aba de formas
+- Formas e imagens viram objetos editáveis: mover, redimensionar, girar, espelhar, duplicar e apagar, com valores exatos (ferramenta Ajustar, tecla T)
+- Vista 2D da textura em tempo real
+- Janelas redimensionáveis por todos os lados; janela de cor se reorganiza conforme o tamanho
+- O inventário fica na pasta `library`, ao lado do programa (leve-a junto ao atualizar)
+
 ## Versão 0.4
 - Novo motor 3D em Direct3D 11 (desenha só quando algo muda; texturas compactadas direto na placa, inclusive BC7)
 - Carro em tela cheia, painéis flutuantes (mover, redimensionar, fechar, reabrir em Janela)
