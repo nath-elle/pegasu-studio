@@ -62,7 +62,7 @@ public static class ImageFiles
 
     public static readonly string[] Extensions =
     {
-        ".png", ".jpg", ".jpeg", ".jfif", ".bmp", ".dib", ".gif", ".tif", ".tiff", ".ico",
+        ".png", ".jpg", ".jpeg", ".jfif", ".bmp", ".dib", ".tif", ".tiff", ".ico",
         ".webp", ".wdp", ".jxr", ".heic", ".avif", ".tga", ".psd", ".dds"
     };
 
@@ -97,7 +97,7 @@ public static class ImageFiles
             int x0 = Math.Min(x * 2, w - 1), x1 = Math.Min(x * 2 + 1, w - 1);
             int y0 = Math.Min(y * 2, h - 1), y1 = Math.Min(y * 2 + 1, h - 1);
             int b = 0, g = 0, r = 0, a = 0;
-            foreach (var at in stackalloc[] { (y0 * w + x0) * 4, (y0 * w + x1) * 4, (y1 * w + x0) * 4, (y1 * w + x1) * 4 })
+            void Add(int at)
             {
                 int alpha = data[at + 3];
                 b += data[at] * alpha;
@@ -105,6 +105,10 @@ public static class ImageFiles
                 r += data[at + 2] * alpha;
                 a += alpha;
             }
+            Add((y0 * w + x0) * 4);
+            Add((y0 * w + x1) * 4);
+            Add((y1 * w + x0) * 4);
+            Add((y1 * w + x1) * 4);
             var to = (y * nw + x) * 4;
             if (a == 0) continue;
             next[to] = (byte)((b + a / 2) / a);

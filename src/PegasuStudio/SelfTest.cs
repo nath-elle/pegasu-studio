@@ -134,6 +134,19 @@ public partial class CarView
         var psd = ImageFiles.Load(File.ReadAllBytes(Path.Combine(sources, "two.psd")), ".psd");
         check(psd != null && psd.Data[2] == 255 && psd.Data[5] == 255 && psd.Data[4] == 0, "PSD read");
 
+        // A picture as large as a real photo, read the same ways the editor reads it.
+        var big = new byte[3000 * 2000 * 4];
+        Array.Fill(big, (byte)255);
+        var photo = new PngBitmapEncoder();
+        photo.Frames.Add(BitmapFrame.Create(BitmapSource.Create(3000, 2000, 96, 96, PixelFormats.Bgra32, null, big, 12000)));
+        var photos = Path.Combine(folder, "photos");
+        Directory.CreateDirectory(photos);
+        using (var file = File.Create(Path.Combine(photos, "photo.png"))) photo.Save(file);
+        AssetLibrary.Import(new[] { photos });
+        var thumbnail = await Task.Run(() => AssetLibrary.Thumbnail("photos/photo.png", 72));
+        var loaded = await Task.Run(() => AssetLibrary.Get("photos/photo.png"));
+        check(thumbnail != null && loaded != null && loaded.Levels.Count > 10, "large picture loaded");
+
         DrawAssetsPanel();
         UseAsset("pictures/inner/sticker.png");
         check(_tool == Tool.Image && _picture != null, "image chosen from the inventory");
