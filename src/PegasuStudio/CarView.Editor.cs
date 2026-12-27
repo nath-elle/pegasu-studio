@@ -36,7 +36,6 @@ public partial class CarView
 
     public bool HasUnsavedWork => _session.Unsaved;
     private string? SkinFolder => _skin == null ? null : Path.Combine(_folder, "skins", _skin);
-    private string AutosavePath => Path.Combine(AppContext.BaseDirectory, "autosave", _car.Id + ".pegasu");
     private static uint Argb(Color c) => 0xFF000000 | (uint)(c.R << 16 | c.G << 8 | c.B);
 
     private void SetupEditor()
@@ -51,6 +50,7 @@ public partial class CarView
             _session.Unsaved = _changedSinceAutosave = _redraw = true;
         });
         _wheel.Picked += FromWheel;
+        ScrollViewer.SetHorizontalScrollBarVisibility(_layerList, ScrollBarVisibility.Disabled);
         _colorBody.SizeChanged += (_, _) => ArrangeColor();
         _hex.KeyDown += (_, e) => { if (e.Key == Key.Enter) FromHex(); };
         _hex.LostFocus += (_, _) => FromHex();
@@ -105,12 +105,12 @@ public partial class CarView
         _settle.Stop();
         _flatTimer.Stop();
         CompositionTarget.Rendering -= Frame;
+        PaintUp();
+        if (_tool == Tool.Cut) FinishCut();
+        CloseRecovery();
         Settings.Current.Save();
         _renderer?.Dispose();
         _renderer = null;
-        // Closing on purpose means the recovery copy is no longer wanted.
-        try { File.Delete(AutosavePath); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     // ---------- layout ----------
@@ -185,7 +185,8 @@ public partial class CarView
     private void DrawTopBar()
     {
         TopBar.Children.Clear();
-        var save = Ui.Button(L.T("Salvar skin", "Save skin"), () => _panels["skin"].SetOpen(true), true);
+        var save = Ui.Button(Ui.Shape("M3,3 L17,3 L21,7 L21,21 L3,21 Z M7,3 L7,9 L15,9 L15,3 M7,21 L7,13 L17,13 L17,21", Ui.Brush("#FFFFFF"), 16),
+            () => _panels["skin"].SetOpen(true), true, L.T("Salvar skin", "Save skin"));
         save.Margin = new Thickness(8, 0, 0, 0);
         DockPanel.SetDock(save, Dock.Right);
         TopBar.Children.Add(save);
@@ -203,7 +204,7 @@ public partial class CarView
             (L.T("Salvar como skin   Ctrl+S", "Save as skin   Ctrl+S"), false, SaveSkin),
             (L.T("Salvar projeto…", "Save project…"), false, SaveProject),
             (L.T("Abrir projeto…", "Open project…"), false, OpenProject)
-        }));
+        }.Concat(RecoveryItems())));
         menus.Children.Add(Ui.Menu(L.T("Editar", "Edit"), () => new (string, bool, Action)[]
         {
             (L.T("Desfazer   Ctrl+Z", "Undo   Ctrl+Z"), false, Undo),
@@ -353,6 +354,10 @@ public partial class CarView
             else if (_isolate) parts.Add(Ui.Label(L.T("  clique numa peça", "  click a part")));
             Options.Children.Add(Ui.Group(L.T("Peças", "Parts"), parts.ToArray()));
         }
+        if (_tool == Tool.Transform)
+            Options.Children.Add(Ui.Group("", Ui.Button(L.T("Alinhar", "Align"), ToggleSnap, Settings.Current.Snap,
+                L.T("Ligado: ao mover, encaixa na altura e no eixo de outras estampas e no meio do carro; ao girar, encaixa de 45° em 45°.",
+                    "On: while moving, it catches the height and axis of other stamps and the middle of the car; while turning, every 45°."))));
         if (_tool is Tool.Navigate or Tool.Transform || IsMaskTool(_tool)) return;
 
         if (IsStamp(_tool))
@@ -370,6 +375,13 @@ public partial class CarView
                 },
                 Settings.Current.TextureSize == size,
                 (Action)(() => SetResolution(size)))))));
+    }
+
+    private void ToggleSnap()
+    {
+        Settings.Current.Snap = !Settings.Current.Snap;
+        Settings.Current.Save();
+        DrawOptions();
     }
 
     private void SetResolution(int size)
@@ -626,7 +638,7 @@ public partial class CarView
                 Width = 28, Height = 28, CornerRadius = new CornerRadius(4), Background = Ui.Brush("#0E131B"),
                 Child = Ui.Shape(Ui.Icon(layer.Icon), new SolidColorBrush(color), 17), Margin = new Thickness(0, 0, 8, 0)
             });
-            row.Children.Add(new TextBlock { Text = layer.Name, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = layer.Name, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 90, TextTrimming = TextTrimming.CharacterEllipsis });
             var header = new ListBoxItem { Content = row, Tag = layer };
             _layerList.Items.Add(header);
             if (i == _session.Active) _layerList.SelectedItem = header;
@@ -641,7 +653,7 @@ public partial class CarView
                 line.Children.Add(new TextBlock
                 {
                     Text = decal.Name + (decal.Mask != null ? "  ✂" : "") + (decal.Visible ? "" : L.T("  (oculto)", "  (hidden)")), FontSize = 11,
-                    Margin = new Thickness(7, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center
+                    Margin = new Thickness(7, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, MaxWidth = 86, TextTrimming = TextTrimming.CharacterEllipsis
                 });
                 var item = new ListBoxItem { Content = line, Tag = (layer, o) };
                 _layerList.Items.Add(item);
@@ -865,6 +877,8 @@ public partial class CarView
             Mouse.OverrideCursor = Cursors.Wait;
             var (textures, bytes) = SkinFiles.Save(_folder, _skin, name, _session.Documents.Values, _session.Layers, UiValues(), Settings.Current.LosslessSkins);
             _session.Unsaved = false;
+            _changedSinceAutosave = true;
+            Autosave();
             if (!_car.Skins.Contains(name, StringComparer.OrdinalIgnoreCase)) _car.Skins.Add(name);
             Mouse.OverrideCursor = null;
             var list = string.Join("\n", textures.Take(12)) + (textures.Count > 12 ? "\n…" : "");
@@ -936,24 +950,71 @@ public partial class CarView
         }
     }
 
+    // Recovery copies, with the undo history, in temp/recovery/<car>. They stay after closing.
+    private const int Versions = 8;
+    private static readonly Dictionary<string, int> OpenCars = new(StringComparer.OrdinalIgnoreCase);
+    private bool _registered;
+
+    private string RecoveryFolder => Path.Combine(AppContext.BaseDirectory, "temp", "recovery", _car.Id);
+    private string LockPath => Path.Combine(RecoveryFolder, "open.lock");
+
+    private List<string> RecoveryFiles() => !Directory.Exists(RecoveryFolder) ? new List<string>()
+        : Directory.GetFiles(RecoveryFolder, "*.pegasu").OrderByDescending(Path.GetFileName, StringComparer.Ordinal).ToList();
+
     private void Autosave()
     {
-        if (!_changedSinceAutosave || _painting) return;
+        if (!_changedSinceAutosave || _painting || _dragging || _model == null) return;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(AutosavePath)!);
-            WriteProject(AutosavePath);
+            Directory.CreateDirectory(RecoveryFolder);
+            WriteProject(Path.Combine(RecoveryFolder, $"{DateTime.Now:yyyyMMdd-HHmmss}.pegasu"));
+            foreach (var old in RecoveryFiles().Skip(Versions)) File.Delete(old);
             _changedSinceAutosave = false;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { App.Log(ex); }
     }
 
-    // A leftover autosave means the last session did not end normally.
+    private IEnumerable<(string, bool, Action)> RecoveryItems() => RecoveryFiles().Select(file =>
+    {
+        var when = File.GetLastWriteTime(file);
+        return (L.T($"Recuperar versão de {when:dd/MM HH:mm:ss}", $"Recover version of {when:dd/MM HH:mm:ss}"), false, (Action)(() => Recover(file)));
+    });
+
+    private void Recover(string file)
+    {
+        if (HasUnsavedWork && MessageBox.Show(L.T("Trocar o que está na tela por essa versão?", "Replace what is on screen with that version?"),
+                "PEGASU Studio", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        _changedSinceAutosave = HasUnsavedWork;
+        Autosave(); // what is on screen stays available as a version
+        if (LoadProject(file)) _session.Unsaved = true;
+    }
+
+    // The lock file is removed on a normal close: finding one means the last session crashed.
     private void OfferRecovery()
     {
-        if (!File.Exists(AutosavePath)) return;
-        var answer = MessageBox.Show(L.T("Existe um trabalho não finalizado deste carro. Recuperar?",
-            "There is unfinished work for this car. Recover it?"), "PEGASU Studio", MessageBoxButton.YesNo);
-        if (answer == MessageBoxResult.Yes && LoadProject(AutosavePath)) _session.Unsaved = true;
+        var crashed = !OpenCars.ContainsKey(_car.Id) && File.Exists(LockPath);
+        OpenCars[_car.Id] = OpenCars.GetValueOrDefault(_car.Id) + 1;
+        _registered = true;
+        try
+        {
+            Directory.CreateDirectory(RecoveryFolder);
+            File.WriteAllText(LockPath, "open");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { App.Log(ex); }
+        if (!crashed || Ui.Unattended || RecoveryFiles().FirstOrDefault() is not { } latest) return;
+        var answer = MessageBox.Show(L.T("O programa não foi fechado direito da última vez. Recuperar o trabalho deste carro?",
+            "The program did not close properly last time. Recover the work on this car?"), "PEGASU Studio", MessageBoxButton.YesNo);
+        if (answer == MessageBoxResult.Yes && LoadProject(latest)) _session.Unsaved = true;
+    }
+
+    private void CloseRecovery()
+    {
+        Autosave();
+        if (!_registered) return;
+        _registered = false;
+        if (--OpenCars[_car.Id] > 0) return;
+        OpenCars.Remove(_car.Id);
+        try { File.Delete(LockPath); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { App.Log(e); }
     }
 }

@@ -443,9 +443,18 @@ public sealed class PaintSession
     public readonly List<Layer> Layers = new();
     public int Active;
     public bool Unsaved;
-    private readonly List<(string Label, Action Undo, Action Redo)> _history = new();
+    private readonly List<Step> _history = new();
     public int Position { get; private set; }
+    public IReadOnlyList<Step> History => _history;
     public IEnumerable<string> HistoryLabels => _history.Select(h => h.Label);
+
+    /// <summary>Puts back a history that was saved with the project.</summary>
+    public void Restore(IEnumerable<Step> steps, int position)
+    {
+        _history.Clear();
+        _history.AddRange(steps);
+        Position = Math.Clamp(position, 0, _history.Count);
+    }
 
     private readonly Dictionary<(PaintDocument, bool), Touched> _stroke = new();
     private Layer? _newLayer;
@@ -637,39 +646,41 @@ public sealed class PaintSession
         if (!Painting) return;
         Painting = false;
         var layer = ActiveLayer;
-        var added = _newLayer;
+        var added = _newLayer != null;
         var at = Active;
-        var pieces = _stroke.Values.SelectMany(t => t.Tiles.Select(pair =>
+        var pieces = _stroke.SelectMany(t => t.Value.Tiles.Select(pair =>
         {
-            var area = t.Document.TileRect(pair.Key);
-            var now = Snapshot(t.Buffer, t.Document, pair.Key);
-            return (t.Document, t.Buffer, Area: area, Old: Shrink(pair.Value.Before, area), New: Shrink(now, area));
+            var area = t.Value.Document.TileRect(pair.Key);
+            var now = Snapshot(t.Value.Buffer, t.Value.Document, pair.Key);
+            return new Piece(t.Value.Document.TextureName, t.Key.Item2, area, Shrink(pair.Value.Before, area), Shrink(now, area));
         })).ToList();
         _stroke.Clear();
 
         if (pieces.Count == 0)
         {
-            if (added != null) { Layers.Remove(added); Active = at - 1; }
+            if (added) { Layers.Remove(layer); Active = at - 1; }
             return;
         }
-        foreach (var piece in pieces) piece.Document.Changed = true;
+        foreach (var piece in pieces) Documents[piece.Texture].Changed = true;
+        Add(new PaintStep(label, layer, added, at, pieces));
+    }
 
-        void Apply(bool redo)
+    internal void Apply(PaintStep step, bool redo)
+    {
+        if (step.Added && redo) { Layers.Insert(Math.Min(step.At, Layers.Count), step.Layer); Active = step.At; }
+        var touched = new List<(PaintDocument Document, Int32Rect Area)>();
+        foreach (var p in step.Pieces)
         {
-            if (added != null && redo) { Layers.Insert(Math.Min(at, Layers.Count), added); Active = at; }
-            foreach (var p in pieces)
-            {
-                Paste(p.Buffer, p.Document.Width, p.Area, redo ? p.New : p.Old);
-                p.Document.Compose(p.Area, Layers);
-            }
-            if (added != null && !redo)
-            {
-                Layers.Remove(added);
-                Active = Math.Max(0, at - 1);
-                foreach (var p in pieces) p.Document.Compose(p.Area, Layers);
-            }
+            if (!Documents.TryGetValue(p.Texture, out var doc)) continue;
+            Paste(DataOf(p.Top ? step.Layer.Top : step.Layer.Data, doc), doc.Width, p.Area, redo ? p.New : p.Old);
+            touched.Add((doc, p.Area));
         }
-        Add(label, () => Apply(false), () => Apply(true));
+        if (step.Added && !redo)
+        {
+            Layers.Remove(step.Layer);
+            Active = Math.Max(0, step.At - 1);
+        }
+        foreach (var (doc, area) in touched) doc.Compose(area, Layers);
     }
 
     private static byte[] Shrink(byte[] tile, Int32Rect r)
@@ -725,29 +736,55 @@ public sealed class PaintSession
 
     public void AddLayer(Layer layer, string label)
     {
-        var at = Active + 1;
-        void Do() { Layers.Insert(at, layer); Active = at; Recompose(layer); }
-        Do();
-        Add(label, () => { Layers.Remove(layer); Active = Math.Max(0, at - 1); Recompose(layer); }, Do);
+        var step = new InsertStep(label, layer, Active + 1);
+        step.Redo(this);
+        Add(step);
     }
 
     public void RemoveActive(string label)
     {
         if (Layers.Count < 2) return;
-        var at = Active;
-        var layer = ActiveLayer;
-        void Do() { Layers.Remove(layer); Active = Math.Min(at, Layers.Count - 1); Recompose(layer); }
-        Do();
-        Add(label, () => { Layers.Insert(at, layer); Active = at; Recompose(layer); }, Do);
+        var step = new RemoveStep(label, ActiveLayer, Active);
+        step.Redo(this);
+        Add(step);
     }
 
-    public void MoveActive(int step, string label)
+    public void MoveActive(int by, string label)
     {
-        int from = Active, to = from + step;
+        int from = Active, to = from + by;
         if (to < 0 || to >= Layers.Count) return;
-        void Swap(int a, int b) { (Layers[a], Layers[b]) = (Layers[b], Layers[a]); Active = b; Recompose(Layers[b]); }
-        Swap(from, to);
-        Add(label, () => Swap(to, from), () => Swap(from, to));
+        var step = new MoveStep(label, from, to);
+        step.Redo(this);
+        Add(step);
+    }
+
+    internal void Insert(Layer layer, int at)
+    {
+        Layers.Insert(Math.Min(at, Layers.Count), layer);
+        Active = Math.Min(at, Layers.Count - 1);
+        Refresh(layer); // after opening a project its objects are not drawn yet
+        Recompose(layer);
+    }
+
+    internal void Take(Layer layer, int active)
+    {
+        Layers.Remove(layer);
+        Active = Math.Clamp(active, 0, Layers.Count - 1);
+        Recompose(layer);
+    }
+
+    internal void Swap(int from, int to)
+    {
+        (Layers[from], Layers[to]) = (Layers[to], Layers[from]);
+        Active = to;
+        Recompose(Layers[to]);
+    }
+
+    internal void SetList(Layer layer, List<Decal> list)
+    {
+        layer.Objects.Clear();
+        layer.Objects.AddRange(list);
+        Refresh(layer);
     }
 
     // ---------- objects ----------
@@ -796,21 +833,12 @@ public sealed class PaintSession
         return false;
     }
 
+    /// <summary>Object being moved: the screen shows it on top, so it is left out of the textures.</summary>
+    public (Layer Layer, int Index)? Lifted;
+
     /// <summary>One history step for object changes that are already in place.</summary>
-    public void CommitObjects(Dictionary<Layer, List<Decal>> before, string label)
-    {
-        var after = before.Keys.ToDictionary(l => l, l => l.Objects.ToList());
-        void Set(Dictionary<Layer, List<Decal>> state)
-        {
-            foreach (var (layer, list) in state)
-            {
-                layer.Objects.Clear();
-                layer.Objects.AddRange(list);
-                Refresh(layer);
-            }
-        }
-        Add(label, () => Set(before), () => Set(after));
-    }
+    public void CommitObjects(Dictionary<Layer, List<Decal>> before, string label) =>
+        Add(new ObjectsStep(label, before.Select(p => new ObjectChange(p.Key, p.Value, p.Key.Objects.ToList())).ToList()));
 
     /// <summary>Draws the objects of a layer again.</summary>
     public void Refresh(Layer layer)
@@ -833,7 +861,7 @@ public sealed class PaintSession
         for (var i = 0; i < layer.Objects.Count; i++)
         {
             var decal = layer.Objects[i];
-            if (!decal.Visible) continue;
+            if (!decal.Visible || (Lifted is { } up && up.Layer == layer && up.Index == i)) continue;
             var ghost = Ghost is { } g && g.Layer == layer && g.Index == i ? 0.3f : 0;
             foreach (var (doc, tiles) in TilesOf(decal))
             {
@@ -999,31 +1027,18 @@ public sealed class PaintSession
     /// <summary>Replaces the objects of a layer, as one history step.</summary>
     public void SetObjects(Layer layer, IEnumerable<Decal> next, string label)
     {
-        var after = next.ToList();
-        var before = layer.Objects.ToList();
-        void Set(List<Decal> list)
-        {
-            layer.Objects.Clear();
-            layer.Objects.AddRange(list);
-            Refresh(layer);
-        }
-        Set(after);
-        Add(label, () => Set(before), () => Set(after));
+        var change = new ObjectChange(layer, layer.Objects.ToList(), next.ToList());
+        SetList(layer, change.After);
+        Add(new ObjectsStep(label, new List<ObjectChange> { change }));
     }
 
     /// <summary>A new layer that arrives with objects in it.</summary>
-    public void AddObjectLayer(Layer layer, string label)
-    {
-        var at = Active + 1;
-        void Do() { Layers.Insert(at, layer); Active = at; Refresh(layer); }
-        Do();
-        Add(label, () => { Layers.Remove(layer); Active = Math.Max(0, at - 1); Recompose(layer); }, Do);
-    }
+    public void AddObjectLayer(Layer layer, string label) => AddLayer(layer, label);
 
-    private void Add(string label, Action undo, Action redo)
+    private void Add(Step step)
     {
         _history.RemoveRange(Position, _history.Count - Position);
-        _history.Add((label, undo, redo));
+        _history.Add(step);
         if (_history.Count > 60) _history.RemoveAt(0);
         Position = _history.Count;
         Unsaved = true;
@@ -1032,8 +1047,8 @@ public sealed class PaintSession
     public void GoTo(int position)
     {
         position = Math.Clamp(position, 0, _history.Count);
-        while (Position > position) { _history[--Position].Undo(); Unsaved = true; }
-        while (Position < position) { _history[Position++].Redo(); Unsaved = true; }
+        while (Position > position) { _history[--Position].Undo(this); Unsaved = true; }
+        while (Position < position) { _history[Position++].Redo(this); Unsaved = true; }
         Active = Math.Clamp(Active, 0, Layers.Count - 1);
     }
 }

@@ -89,7 +89,7 @@ public partial class MainWindow : Window
     }
 
     private bool MayDiscard() => MessageBox.Show(this,
-        L.T("Há pintura não salva. Fechar mesmo assim?", "There is unsaved painting. Close anyway?"),
+        L.T("Há pintura não salva. Fechar mesmo assim?\n\nUma cópia fica em Arquivo → Recuperar versão.", "There is unsaved painting. Close anyway?\n\nA copy stays under File → Recover version."),
         "PEGASU Studio", MessageBoxButton.YesNo) == MessageBoxResult.Yes;
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)

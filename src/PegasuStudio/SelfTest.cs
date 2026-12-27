@@ -180,7 +180,7 @@ public partial class CarView
         });
         File.WriteAllText(Path.Combine(sources, "notes.txt"), "not an image");
 
-        var (added, ignored) = AssetLibrary.Import(new[] { Path.Combine(folder, "pictures") });
+        var (added, ignored) = AssetLibrary.Import(new[] { Path.Combine(folder, "pictures") }, true);
         check(added == 3 && ignored == 1, $"folder imported ({added} added, {ignored} skipped)");
         var tga = ImageFiles.Load(File.ReadAllBytes(Path.Combine(sources, "two.tga")), ".tga");
         check(tga != null && tga.Data[0] == 255 && tga.Data[2] == 0 && tga.Data[6] == 255, "TGA read");
@@ -195,10 +195,16 @@ public partial class CarView
         var photos = Path.Combine(folder, "photos");
         Directory.CreateDirectory(photos);
         using (var file = File.Create(Path.Combine(photos, "photo.png"))) photo.Save(file);
-        AssetLibrary.Import(new[] { photos });
+        AssetLibrary.Import(new[] { photos }, true);
         var thumbnail = await Task.Run(() => AssetLibrary.Thumbnail("~/photos/photo.png", 72));
         var loaded = await Task.Run(() => AssetLibrary.Get("~/photos/photo.png"));
         check(thumbnail != null && loaded != null && loaded.Levels.Count > 10, "large picture loaded");
+
+        var standard = AssetLibrary.List().Where(i => i.StartsWith(AssetLibrary.Standard + "/", StringComparison.Ordinal)).ToList();
+        check(standard.Count >= 30 && Folders().Contains("Padrão/Números") && AssetLibrary.Get(standard[0]) != null,
+            $"standard stamps ({standard.Count})");
+        AssetLibrary.Import(new[] { Path.Combine(sources, "sticker.png") }, false);
+        check(File.Exists(Path.Combine(AssetLibrary.Folder, "Minhas imagens", "sticker.png")), "kept image");
 
         DrawAssetsPanel();
         UseAsset("~/pictures/inner/sticker.png");
@@ -235,10 +241,34 @@ public partial class CarView
         Undo();
         Grab(at);
         DragObject(at + new System.Windows.Vector(0, 60));
+        check(_session.Lifted != null && !Yellow(Seen(left)), "moving object leaves no copy behind");
         PaintUp();
+        check(_session.Lifted == null, "object back after moving");
         check(_session.HistoryLabels.Count() == _session.Position && SelectedDecal != null, "object dragged");
         Undo();
         check(Yellow(Seen(left)), "drag undone");
+        // Handles around the object: a corner resizes, a side stretches, the arrow turns.
+        Select(_selectedLayer!, _selectedIndex);
+        _redraw = true;
+        await Task.Delay(200);
+        DrawGizmo();
+        check(_handles.Count == 10, $"handles around the object ({_handles.Count})");
+        void Pull(Handle kind, int x, int y, System.Windows.Vector by, Func<Decal, Decal, bool> ok, string what)
+        {
+            DrawGizmo();
+            var from = _handles.First(h => h.Kind == kind && h.X == x && h.Y == y).At;
+            var old = SelectedDecal!;
+            var position = _session.Position;
+            check(Grab(from) && _handle == kind, what + ": handle taken");
+            DragObject(from + by);
+            PaintUp();
+            check(_session.Position == position + 1 && ok(old, SelectedDecal!), what);
+            Undo();
+        }
+        Pull(Handle.Corner, 1, 1, new System.Windows.Vector(30, -15), (a, b) => b.Width > a.Width && Math.Abs(b.Width / b.Height - a.Width / a.Height) < 1e-3f, "corner resizes");
+        Pull(Handle.Side, 1, 0, new System.Windows.Vector(30, 0), (a, b) => b.Width > a.Width && b.Height == a.Height, "side stretches");
+        Pull(Handle.Turn, 0, 0, new System.Windows.Vector(40, 25), (a, b) => Math.Abs(b.Angle - a.Angle) > 0.1f && b.Width == a.Width, "arrow turns");
+
         // Tinted and flat colour.
         SetColor(Color.FromRgb(0, 0, 255), false);
         Edit(d => d with { Tint = 2, Color = 0xFF0000FF }, true);
@@ -415,11 +445,24 @@ public partial class CarView
         Check(textures.Count == 1 && bytes < 100_000 && Pixels.Decode(File.ReadAllBytes(written)) is { Width: 256 }
             && !File.Exists(Path.Combine(_folder, "skins", "pegasu_dds", "untouched.dds")), $"compressed skin, only painted textures ({bytes} bytes)");
         var project = Path.Combine(folder, "test.pegasu");
+        var steps = _session.Position;
         WriteProject(project);
         var objects = _session.Layers.Sum(l => l.Objects.Count);
         Check(LoadProject(project) && _session.Layers.Count == layers && _session.Layers.Sum(l => l.Objects.Count) == objects,
             "project reopened with its objects");
         Check(_session.Layers.SelectMany(l => l.Objects).Any(o => o.Mask != null), "erased parts reopened");
+        // The history comes back too: everything can be undone and done again.
+        byte[] Picture() => _session.Documents.Values.OrderBy(d => d.TextureName).SelectMany(d => d.Composed).ToArray();
+        var full = Picture();
+        var count = _session.Position;
+        Change(s => s.GoTo(0));
+        Check(steps > 5 && count == steps && _session.Layers.Count == 1 && !_session.Layers[0].Data.Any(d => d.Value.Any(v => v != 0)),
+            $"history reopened and undone ({count} steps)");
+        Change(s => s.GoTo(count));
+        Check(_session.Layers.Count == layers && full.SequenceEqual(Picture()), "history done again");
+        _changedSinceAutosave = true;
+        Autosave();
+        Check(RecoveryFiles().Count > 0 && ProjectFile.Peek(RecoveryFiles()[0]).Position == count, "recovery copy written");
         // A higher resolution keeps everything that was painted and draws the objects again.
         Color[] Probe() => Enumerable.Range(0, 9).Select(i => Raycast(centre + new System.Windows.Vector((i % 3 - 1) * 50, (i / 3 - 1) * 50), IsTarget)!.Value)
             .Select(h => _session.Documents[h.Mesh.Diffuse!].Sample(h.Uv)).ToArray();

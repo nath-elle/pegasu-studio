@@ -159,6 +159,7 @@ public partial class CarView : UserControl
                 foreach (var doc in _session.Documents.Values) _renderer.Update(doc);
                 _renderer.Render(ViewProjection(), Eye, _bare, _chosen, _isolate && _chosen.Count > 0 && _tool != Tool.Navigate,
                     _tool == Tool.Navigate, _preview, IsTarget);
+                DrawGizmo();
                 _frames++;
             }
             catch (Exception ex)

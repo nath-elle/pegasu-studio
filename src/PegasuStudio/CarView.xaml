@@ -24,6 +24,7 @@
       </Border>
       <TextBlock x:Name="Fps" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8,4"
                  Foreground="#55708A" FontSize="10" IsHitTestVisible="False"/>
+      <Canvas x:Name="Gizmo" IsHitTestVisible="False" ClipToBounds="True"/>
       <Canvas x:Name="Panels"/>
     </Grid>
   </DockPanel>

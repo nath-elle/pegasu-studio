@@ -22,6 +22,7 @@ public partial class HomeView : UserControl
         InitializeComponent();
         ApplyLanguage();
         _ = Reload();
+        Loaded += (_, _) => ShowCar(); // skins saved meanwhile show up
     }
 
     public void ApplyLanguage()
@@ -111,8 +112,11 @@ public partial class HomeView : UserControl
             ? L.T("★ Remover dos favoritos", "★ Remove from favorites")
             : L.T("☆ Favoritar", "☆ Add to favorites");
         FavoriteButton.IsEnabled = OpenButton.IsEnabled = car != null;
-        SkinList.ItemsSource = car?.Skins;
-        SkinList.SelectedIndex = car?.Skins.Count > 0 ? 0 : -1;
+        // A copy: the editor adds to car.Skins when it saves, and a list must not change under the screen.
+        var chosen = SkinList.SelectedItem as string;
+        var skins = car?.Skins.ToList();
+        SkinList.ItemsSource = skins;
+        SkinList.SelectedIndex = chosen != null && skins?.Contains(chosen) == true ? skins.IndexOf(chosen) : skins?.Count > 0 ? 0 : -1;
         if (car == null) Preview.Source = null;
     }
 

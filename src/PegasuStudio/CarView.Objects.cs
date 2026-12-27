@@ -185,6 +185,9 @@ public partial class CarView
     private bool Grab(Point at)
     {
         CommitDraft();
+        _handle = Handle.None;
+        _snappedX = _snappedY = false;
+        if (GrabHandle(at)) return true;
         if (Raycast(at, m => m.Diffuse != null) is not { } hit) return false;
         if (Find(hit) is not { } found) { Deselect(); return true; }
         Select(found.Layer, found.Index);
@@ -199,6 +202,7 @@ public partial class CarView
     {
         if (!_moved && (at - _dragFrom).Length < 3) return;
         _moved = true;
+        if (_handle != Handle.None) { DragHandle(at); return; }
         if (SelectedDecal is not { } current) return;
         bool Under(GpuMesh m) => current.Parts == null ? Paintable(m) : current.Parts.Contains(_renderer!.Meshes.IndexOf(m));
         if (Raycast(at, Under) is not { } hit) return;
@@ -206,7 +210,8 @@ public partial class CarView
         var up = current.Up - normal * Vector3.Dot(current.Up, normal);
         up = up.LengthSquared() < 0.01f ? cameraUp : Vector3.Normalize(up);
         var offset = _grab - normal * Vector3.Dot(_grab, normal);
-        _draft = current with { Center = hit.Point + offset, Normal = normal, Up = up };
+        _draft = current with { Center = Snapped(hit.Point + offset, normal, up), Normal = normal, Up = up };
+        Lift();
         _redraw = true;
     }
 
@@ -217,7 +222,13 @@ public partial class CarView
         if (_draft is not { } draft) return;
         _draft = null;
         _redraw = true;
-        if (!Selected || draft == _selectedLayer!.Objects[_selectedIndex]) return;
+        var lifted = _session.Lifted;
+        _session.Lifted = null;
+        if (!Selected || draft == _selectedLayer!.Objects[_selectedIndex])
+        {
+            if (lifted is { } back) _session.Refresh(back.Layer);
+            return;
+        }
         var list = _selectedLayer.Objects.ToList();
         list[_selectedIndex] = draft;
         _session.SetObjects(_selectedLayer, list, L.T("Ajustar ", "Adjust ") + draft.Name);
@@ -233,7 +244,7 @@ public partial class CarView
         _draft = change(decal);
         _redraw = true;
         if (now) CommitDraft();
-        else { _settle.Stop(); _settle.Start(); }
+        else { Lift(); _settle.Stop(); _settle.Start(); }
         FillAdjust();
     }
 
@@ -242,7 +253,7 @@ public partial class CarView
         Active = true,
         Stamp = d.ToStamp(),
         Outline = _draft == null,
-        Picture = d.Shape == Tool.Image && d.Asset != null ? AssetLibrary.Get(d.Asset) : null,
+        Picture = LivePicture(d),
         Opacity = d.Opacity,
         Flip = d.Flip,
         Tint = d.Tint,

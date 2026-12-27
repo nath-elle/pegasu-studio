@@ -50,20 +50,23 @@ public partial class CarView
                 L.T("Tamanho, ângulo, opacidade e cor da estampa", "Size, angle, opacity and colour of the stamp"));
         if (!_shapesTab && !settingsOnly)
         {
-            Add("M3,6 L15,6 L15,20 L3,20 Z M5,17 L8,13 L10,15 L11,14 L13,17 M19,2 L19,12 M14,7 L24,7", PickImages, false,
-                L.T("Importar imagens (até fechar o programa)", "Import images (until the program closes)"));
+            Add("M3,6 L15,6 L15,20 L3,20 Z M5,17 L8,13 L10,15 L11,14 L13,17 M19,2 L19,12 M14,7 L24,7", () => PickImages(false), false,
+                L.T("Importar imagens (ficam guardadas)", "Import images (they are kept)"));
             Add("M2,5 L9,5 L11,8 L22,8 L22,19 L2,19 Z M12,10 L12,17 M8.5,13.5 L15.5,13.5", PickFolder, false,
-                L.T("Importar uma pasta (até fechar o programa)", "Import a folder (until the program closes)"));
-            Add("M2,19 L5,9 L22,9 L19,19 L2,19 L2,5 L9,5 L11,7 L19,7 L19,9", OpenDecalsFolder, false,
-                L.T("Abrir a pasta decals: o que estiver nela fica sempre na lista", "Open the decals folder: what is in it always shows up"));
+                L.T("Importar uma pasta (fica guardada)", "Import a folder (it is kept)"));
+            Add("M12,7 A7,7 0 1 0 12.1,21 A7,7 0 1 0 12,7 M12,10 L12,14 L15,16 M9,3 L15,3 M12,3 L12,7", () => PickImages(true), false,
+                L.T("Imagens temporárias: vão para temp/workspace e somem ao fechar", "Temporary images: they go to temp/workspace and vanish on closing"));
+            Add("M2,19 L5,9 L22,9 L19,19 L2,19 L2,5 L9,5 L11,7 L19,7 L19,9", OpenShownFolder, false,
+                L.T("Abrir no Windows a pasta que está na lista", "Open the listed folder in Windows"));
             Add("M12,15 L12,3 M7,8 L12,3 L17,8 M4,14 L4,21 L20,21 L20,14", ExportAsset, false,
                 L.T("Exportar: salva uma cópia da imagem escolhida", "Export a copy of the chosen image"));
             Add("M4,6 L20,6 M9,6 L9,3 L15,3 L15,6 M6,6 L7,21 L17,21 L18,6 M10,10 L10,17 M14,10 L14,17", RemoveAsset, false,
                 L.T("Remover a imagem escolhida", "Remove the chosen image"));
         }
         top.Children.Add(bar);
-        if (!_shapesTab && !settingsOnly && Folders() is { Count: > 0 } folders)
+        if (!_shapesTab && !settingsOnly)
         {
+            var folders = Folders();
             if (_folderShown != null && !folders.Contains(_folderShown)) _folderShown = null;
             var menu = Ui.Menu(FolderName(_folderShown) + "  ▾", () => folders.Prepend(null!).Select(f =>
                 (FolderName(f), f == _folderShown, (Action)(() => { _folderShown = f; DrawAssetsPanel(); }))));
@@ -95,19 +98,32 @@ public partial class CarView
     }
 
     private static string FolderName(string? folder) => folder == null ? L.T("Todas as pastas", "All folders")
-        : folder == "~" ? L.T("Importadas", "Imported")
-        : folder.StartsWith("~/", StringComparison.Ordinal) ? L.T("Importadas: ", "Imported: ") + folder[2..] : folder;
+        : folder == "~" ? "temp/workspace"
+        : folder.StartsWith("~/", StringComparison.Ordinal) ? "temp/workspace: " + folder[2..] : folder;
 
-    private void OpenDecalsFolder()
+    private void OpenShownFolder()
     {
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(AssetLibrary.Folder) { UseShellExecute = true }); }
+        var path = _folderShown == null ? AssetLibrary.Folder
+            : _folderShown == "~" ? AssetLibrary.Temporary : AssetLibrary.PathOf(_folderShown);
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }); }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { MessageBox.Show(e.Message, "PEGASU Studio"); }
     }
 
     private static string FolderOf(string id) => id.Contains('/') ? id[..id.LastIndexOf('/')] : "";
 
-    private static List<string> Folders() => AssetLibrary.List().Select(FolderOf).Where(f => f.Length > 0)
-        .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(f => f, StringComparer.CurrentCultureIgnoreCase).ToList();
+    // Every folder with images, the folders above them, and the workspace even when empty.
+    private static List<string> Folders()
+    {
+        var all = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "~" };
+        foreach (var id in AssetLibrary.List())
+            for (var folder = FolderOf(id); folder.Length > 0; folder = FolderOf(folder)) all.Add(folder);
+        return all.OrderBy(f => !f.StartsWith(AssetLibrary.Standard, StringComparison.OrdinalIgnoreCase))
+            .ThenBy(f => f.StartsWith('~')).ThenBy(f => f, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    private static bool Within(string id, string? folder) => folder == null
+        || FolderOf(id).Equals(folder, StringComparison.OrdinalIgnoreCase)
+        || FolderOf(id).StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase);
 
     private void FillShapes()
     {
@@ -136,7 +152,7 @@ public partial class CarView
             _assetGrid.Children.Add(hint);
             return;
         }
-        foreach (var id in ids.Where(i => _folderShown == null || FolderOf(i).Equals(_folderShown, StringComparison.OrdinalIgnoreCase)))
+        foreach (var id in ids.Where(i => Within(i, _folderShown)))
         {
             var picture = new Image { Width = 62, Height = 50, Stretch = Stretch.Uniform };
             RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
@@ -182,7 +198,7 @@ public partial class CarView
             button.Background = Ui.Brush(button.Tag as string == id ? Ui.Accent : Ui.Idle);
     }
 
-    private void PickImages()
+    private void PickImages(bool temporary)
     {
         var all = string.Join(";", ImageFiles.Extensions.Select(e => "*" + e));
         var dialog = new Microsoft.Win32.OpenFileDialog
@@ -190,23 +206,27 @@ public partial class CarView
             Multiselect = true,
             Filter = L.T("Imagens", "Images") + $"|{all}|" + L.T("Todos os arquivos", "All files") + "|*.*"
         };
-        if (dialog.ShowDialog() == true) ImportAssets(dialog.FileNames);
+        if (dialog.ShowDialog() == true) ImportAssets(dialog.FileNames, temporary);
     }
 
     private void PickFolder()
     {
         var dialog = new Microsoft.Win32.OpenFolderDialog { Title = L.T("Pasta com imagens", "Folder with images") };
-        if (dialog.ShowDialog() == true) ImportAssets(new[] { dialog.FolderName });
+        if (dialog.ShowDialog() == true) ImportAssets(new[] { dialog.FolderName }, false);
     }
 
-    private async void ImportAssets(IReadOnlyList<string> paths)
+    private async void ImportAssets(IReadOnlyList<string> paths, bool temporary)
     {
         try
         {
             Mouse.OverrideCursor = Cursors.Wait;
-            var (added, ignored) = await Task.Run(() => AssetLibrary.Import(paths));
+            // Loose images join the folder on screen, unless that is the standard one.
+            var into = _folderShown != null && !_folderShown.StartsWith('~')
+                && !_folderShown.StartsWith(AssetLibrary.Standard, StringComparison.OrdinalIgnoreCase) ? _folderShown : "Minhas imagens";
+            var (added, ignored) = await Task.Run(() => AssetLibrary.Import(paths, temporary, into));
             Mouse.OverrideCursor = null;
             _shapesTab = false;
+            _folderShown = temporary ? "~" : null;
             DrawAssetsPanel();
             if (ignored > 0 || added == 0)
                 Ui.Inform(L.T($"{added} imagem(ns) importada(s). {ignored} arquivo(s) ignorado(s) por não serem imagens aceitas.",
@@ -262,7 +282,7 @@ public partial class CarView
         };
         _assetsBody.Drop += (_, e) =>
         {
-            if (e.Data.GetData(DataFormats.FileDrop) is string[] files) ImportAssets(files);
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] files) ImportAssets(files, _folderShown?.StartsWith('~') == true);
             e.Handled = true;
         };
     }

@@ -26,6 +26,7 @@ public sealed class Settings
     public Dictionary<string, PanelState> Panels { get; set; } = new();
     public bool LosslessSkins { get; set; } // 32-bit skins: four times larger
     public int TextureSize { get; set; } = 4096; // longest side of a painted texture, at least
+    public bool Snap { get; set; } = true; // guides that align objects while they are moved
 
     public static Settings Current { get; } = Load();
 
@@ -35,7 +36,6 @@ public sealed class Settings
         {
             var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
             s.Favorites = new HashSet<string>(s.Favorites, StringComparer.OrdinalIgnoreCase);
-            s.Panels.Clear(); // every start opens with the standard window layout
             return s;
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return new Settings(); }

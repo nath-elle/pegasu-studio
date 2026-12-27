@@ -269,7 +269,11 @@ public partial class CarView
 
     private void PaintUp()
     {
+        var wasDragging = _dragging;
         _dragging = false;
+        _handle = Handle.None;
+        _handleFrom = null;
+        if (wasDragging) _redraw = true; // the guides go away
         CommitDraft();
         if (!_painting) return;
         FlushStroke();

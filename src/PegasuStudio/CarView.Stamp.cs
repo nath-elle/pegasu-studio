@@ -50,6 +50,9 @@ public partial class CarView
             else _angle = radians;
         });
 
+        _stampToggles.Margin = new Thickness(0, 0, 0, 4);
+        _stampBody.Children.Add(_stampToggles);
+
         void Row(TextBlock label, Slider slider, Action? reset)
         {
             label.FontSize = 11;
@@ -71,8 +74,6 @@ public partial class CarView
         Row(_stampStretchText, _stampStretch, () => { if (Adjusting) Edit(d => d with { Width = (float)(d.Height * RatioOf(d)) }, true); else _aspect = 1; });
         Row(_stampOpacityText, _stampOpacity, null);
         Row(_stampAngleText, _stampAngle, () => { if (Adjusting) Edit(d => d with { Angle = 0 }, true); else _angle = 0; });
-        _stampToggles.Margin = new Thickness(0, 6, 0, 0);
-        _stampBody.Children.Add(_stampToggles);
     }
 
     private double RatioOf(Decal decal) => decal.Shape == Tool.Image && decal.Asset != null && AssetLibrary.Get(decal.Asset) is { } picture

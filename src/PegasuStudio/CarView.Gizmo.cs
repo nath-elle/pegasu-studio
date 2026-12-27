@@ -1,0 +1,250 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+
+namespace PegasuStudio;
+
+/// <summary>Handles around the selected object (resize, stretch, turn, mirror) and alignment guides.</summary>
+public partial class CarView
+{
+    private enum Handle { None, Corner, Side, Top, Turn, Mirror }
+
+    private Handle _handle;
+    private int _handleX, _handleY;          // which corner or side
+    private Decal? _handleFrom;              // the object when the handle was taken
+    private Vector2 _handleStart;            // where, on the object's own plane
+    private bool _snappedX, _snappedY;
+    private readonly List<(Point At, Handle Kind, int X, int Y)> _handles = new();
+    private Picture? _liveSource, _livePicture;
+    private ObjectMask? _liveMask;
+    private bool _liveFlip;
+
+    private Point? ToScreen(Vector3 point)
+    {
+        var v = Vector4.Transform(new Vector4(point, 1), ViewProjection());
+        if (v.W <= 0.01f) return null;
+        return new Point((v.X / v.W + 1) / 2 * Stage.ActualWidth, (1 - v.Y / v.W) / 2 * Stage.ActualHeight);
+    }
+
+    // Where the mouse ray meets the plane of the object.
+    private Vector3? OnPlane(Point at, Vector3 center, Vector3 normal)
+    {
+        if (!Matrix4x4.Invert(ViewProjection(), out var inverse)) return null;
+        var x = (float)(2 * at.X / Stage.ActualWidth - 1);
+        var y = (float)(1 - 2 * at.Y / Stage.ActualHeight);
+        Vector3 Unproject(float z)
+        {
+            var v = Vector4.Transform(new Vector4(x, y, z, 1), inverse);
+            return new Vector3(v.X, v.Y, v.Z) / v.W;
+        }
+        var origin = Unproject(0);
+        var direction = Vector3.Normalize(Unproject(1) - origin);
+        var facing = Vector3.Dot(direction, normal);
+        if (MathF.Abs(facing) < 0.05f) return null;
+        var t = Vector3.Dot(center - origin, normal) / facing;
+        return t > 0 ? origin + direction * t : null;
+    }
+
+    private Vector2? Local(Point at, Decal decal)
+    {
+        if (OnPlane(at, decal.Center, decal.Normal) is not { } point) return null;
+        return OnObject(decal, point);
+    }
+
+    private void DrawGizmo()
+    {
+        Gizmo.Children.Clear();
+        _handles.Clear();
+        if (_tool != Tool.Transform || SelectedDecal is not { } decal || Vector3.Dot(decal.Normal, Eye - decal.Center) <= 0) return;
+        var s = decal.ToStamp();
+        Point? Corner(float x, float y) => ToScreen(s.Center + s.Right * (s.HalfWidth * x) + s.Up * (s.HalfHeight * y));
+        if (ToScreen(s.Center) is not { } middle) return;
+
+        if (_dragging && _handle is Handle.None)
+        {
+            // Level lines through the object: green across, purple upright.
+            var right = Vector3.Normalize(Vector3.Cross(decal.Up, decal.Normal));
+            void Guide(Vector3 along, string colour, bool snapped)
+            {
+                if (ToScreen(decal.Center + along * 0.2f) is not { } other) return;
+                var d = other - middle;
+                if (d.Length < 1) return;
+                d.Normalize();
+                Line(middle - d * 3000, middle + d * 3000, colour, snapped ? 2.5 : 1);
+            }
+            Guide(right, "#39E05A", _snappedY);
+            Guide(decal.Up, "#B050E0", _snappedX);
+        }
+
+        if (Corner(-1, -1) is not { } bl || Corner(1, -1) is not { } br || Corner(1, 1) is not { } tr || Corner(-1, 1) is not { } tl) return;
+        Line(bl, br, "#FFFFFF", 1);
+        Line(br, tr, "#FFFFFF", 1);
+        Line(tr, tl, "#FFFFFF", 1);
+        Line(tl, bl, "#FFFFFF", 1);
+
+        void Dot(Point at, Handle kind, int x, int y, bool round)
+        {
+            var size = kind == Handle.Corner ? 11.0 : 9.0;
+            Shape shape = round ? new Ellipse() : new Rectangle { RadiusX = 2, RadiusY = 2 };
+            shape.Width = shape.Height = size;
+            shape.Fill = Brushes.White;
+            shape.Stroke = Ui.Brush(Ui.Accent);
+            shape.StrokeThickness = 2;
+            Canvas.SetLeft(shape, at.X - size / 2);
+            Canvas.SetTop(shape, at.Y - size / 2);
+            Gizmo.Children.Add(shape);
+            _handles.Add((at, kind, x, y));
+        }
+        Point Between(Point a, Point b) => new((a.X + b.X) / 2, (a.Y + b.Y) / 2);
+
+        var top = Between(tl, tr);
+        var out_ = top - middle;
+        if (out_.Length < 1) out_ = new Vector(0, -1);
+        out_.Normalize();
+        var turn = top + out_ * 30;
+        Line(top, turn, "#FFFFFF", 1);
+
+        foreach (var (at, x, y) in new[] { (bl, -1, -1), (br, 1, -1), (tr, 1, 1), (tl, -1, 1) }) Dot(at, Handle.Corner, x, y, false);
+        foreach (var (at, x, y) in new[] { (Between(bl, br), 0, -1), (Between(br, tr), 1, 0), (top, 0, 1), (Between(bl, tl), -1, 0) })
+            Dot(at, Handle.Side, x, y, false);
+
+        void Round(Point at, Handle kind, string icon, string tip)
+        {
+            var border = new Border
+            {
+                Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Background = Ui.Brush("#F0182030"),
+                BorderBrush = Brushes.White, BorderThickness = new Thickness(1),
+                Child = Ui.Shape(icon, Brushes.White, 13)
+            };
+            Canvas.SetLeft(border, at.X - 12);
+            Canvas.SetTop(border, at.Y - 12);
+            Gizmo.Children.Add(border);
+            _handles.Add((at, kind, 0, 0));
+        }
+        Round(turn, Handle.Turn, "M19,8 A8,8 0 1 0 20,13 M20,3 L20,9 L14,9", "");
+        Round(turn + new Vector(32, 0), Handle.Mirror, "M12,3 L12,21 M9,7 L3,12 L9,17 Z M15,7 L21,12 L15,17 Z", "");
+    }
+
+    private void Line(Point a, Point b, string colour, double thickness) =>
+        Gizmo.Children.Add(new Line { X1 = a.X, Y1 = a.Y, X2 = b.X, Y2 = b.Y, Stroke = Ui.Brush(colour), StrokeThickness = thickness });
+
+    // Press on a handle of the selected object.
+    private bool GrabHandle(Point at)
+    {
+        CommitDraft();
+        if (SelectedDecal is not { } decal) return false;
+        DrawGizmo();
+        var found = _handles.Where(h => (h.At - at).Length <= (h.Kind is Handle.Turn or Handle.Mirror ? 14 : 9))
+            .OrderBy(h => (h.At - at).Length).ToList();
+        if (found.Count == 0) return false;
+        var (_, kind, x, y) = found[0];
+        if (kind == Handle.Mirror)
+        {
+            Edit(d => d with { Flip = !d.Flip }, true);
+            return true;
+        }
+        if (Local(at, decal) is not { } start) return true;
+        (_handle, _handleX, _handleY, _handleFrom, _handleStart) = (kind, x, y, decal, start);
+        _dragFrom = at;
+        _dragging = true;
+        _moved = false;
+        return true;
+    }
+
+    private void DragHandle(Point at)
+    {
+        if (_handleFrom is not { } from || Local(at, from) is not { } now) return;
+        Decal next;
+        if (_handle == Handle.Turn)
+        {
+            var angle = from.Angle + MathF.Atan2(now.Y, now.X) - MathF.Atan2(_handleStart.Y, _handleStart.X);
+            if (Settings.Current.Snap)
+            {
+                var step = MathF.PI / 4;
+                var nearest = MathF.Round(angle / step) * step;
+                if (MathF.Abs(angle - nearest) < 4 * MathF.PI / 180) angle = nearest;
+            }
+            next = from with { Angle = MathF.IEEERemainder(angle, MathF.Tau) };
+        }
+        else if (_handle == Handle.Corner)
+        {
+            var factor = now.Length() / MathF.Max(0.001f, _handleStart.Length());
+            factor = Math.Clamp(factor, 0.01f / MathF.Max(from.Width, from.Height), 20 / MathF.Max(from.Width, from.Height));
+            next = from with { Width = from.Width * factor, Height = from.Height * factor };
+        }
+        else
+        {
+            next = _handleX != 0
+                ? from with { Width = Math.Clamp(from.Width + 2 * _handleX * (now.X - _handleStart.X), 0.005f, 20) }
+                : from with { Height = Math.Clamp(from.Height + 2 * _handleY * (now.Y - _handleStart.Y), 0.005f, 20) };
+        }
+        _draft = next;
+        Lift();
+        _redraw = true;
+        FillAdjust();
+    }
+
+    // Lines an object being moved up with the others and with the middle of the car.
+    private Vector3 Snapped(Vector3 center, Vector3 normal, Vector3 up)
+    {
+        _snappedX = _snappedY = false;
+        if (!Settings.Current.Snap) return center;
+        var right = Vector3.Normalize(Vector3.Cross(up, normal));
+        var metresPerPixel = Vector3.Distance(Eye, center) * 2 * MathF.Tan(_fov * MathF.PI / 360) / (float)Math.Max(1, Stage.ActualWidth);
+        var near = metresPerPixel * 8;
+        float bestX = near, bestY = near, shiftX = 0, shiftY = 0;
+        for (var l = 0; l < _session.Layers.Count; l++)
+        for (var i = 0; i < _session.Layers[l].Objects.Count; i++)
+        {
+            var other = _session.Layers[l].Objects[i];
+            if (!_session.Layers[l].Visible || !other.Visible || (_session.Layers[l] == _selectedLayer && i == _selectedIndex)
+                || Vector3.Dot(other.Normal, normal) < 0.9f) continue;
+            float x = Vector3.Dot(other.Center - center, right), y = Vector3.Dot(other.Center - center, up);
+            if (MathF.Abs(x) < bestX) (bestX, shiftX, _snappedX) = (MathF.Abs(x), x, true);
+            if (MathF.Abs(y) < bestY) (bestY, shiftY, _snappedY) = (MathF.Abs(y), y, true);
+        }
+        center += right * shiftX + up * shiftY;
+        // Middle of hood, roof and bumpers.
+        if (!_snappedX && MathF.Abs(normal.X) < 0.5f && MathF.Abs(right.X) > 0.7f && MathF.Abs(center.X) < near)
+        {
+            center.X = 0;
+            _snappedX = true;
+        }
+        return center;
+    }
+
+    // While an object changes, its old pixels leave the textures and only the live copy shows.
+    private void Lift()
+    {
+        if (_session.Lifted != null || !Selected) return;
+        _session.Lifted = (_selectedLayer!, _selectedIndex);
+        _session.Refresh(_selectedLayer!);
+    }
+
+    // The picture of the live copy, with its erased and cut parts applied.
+    private Picture? LivePicture(Decal decal)
+    {
+        if (decal.Shape != Tool.Image || decal.Asset == null || AssetLibrary.Get(decal.Asset) is not { } picture) return null;
+        if (_draft == null || decal.Mask is not { } mask) return picture;
+        if (_liveSource == picture && _liveMask == mask && _liveFlip == decal.Flip) return _livePicture;
+        var level = picture.Levels[0];
+        while (Math.Max(level.Width, level.Height) > 2048) level = ImageFiles.Half(level);
+        var data = (byte[])level.Data.Clone();
+        for (var y = 0; y < level.Height; y++)
+        for (var x = 0; x < level.Width; x++)
+        {
+            var u = (x + 0.5f) / level.Width;
+            var at = (y * level.Width + x) * 4 + 3;
+            data[at] = (byte)(data[at] * mask.Sample(decal.Flip ? 1 - u : u, 1 - (y + 0.5f) / level.Height) + 0.5f);
+        }
+        if (_livePicture != null) _renderer?.Forget(_livePicture);
+        (_liveSource, _liveMask, _liveFlip) = (picture, mask, decal.Flip);
+        return _livePicture = new Picture(picture.Id, picture.File, new Pixels(level.Width, level.Height, data));
+    }
+}

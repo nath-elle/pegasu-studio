@@ -314,20 +314,22 @@ public static class ImageFiles
 }
 
 /// <summary>
-/// Stamps come from two places: the "decals" folder next to the program, which stays, and imported
-/// images, kept only until the program closes. Ids of imported ones start with "~/".
+/// Stamps come from the "decals" folder next to the program, which stays (the stamps that come with
+/// PEGASU are in decals/Padrão), and from temp/workspace, emptied when the program closes.
+/// Ids of temporary ones start with "~/".
 /// </summary>
 public static class AssetLibrary
 {
     private static readonly Dictionary<string, Picture> Loaded = new(StringComparer.OrdinalIgnoreCase);
     private const string Imported = "~/";
+    public const string Standard = "Padrão";
 
     public static string Folder => Path.Combine(AppContext.BaseDirectory, "decals");
-    private static string Temporary => Path.Combine(AppContext.BaseDirectory, "temp-imports");
+    public static string Temporary => Path.Combine(AppContext.BaseDirectory, "temp", "workspace");
 
     public static bool IsImported(string id) => id.StartsWith(Imported, StringComparison.Ordinal);
 
-    /// <summary>Creates the standard folders, keeps what older versions had and forgets old imports.</summary>
+    /// <summary>Creates the standard folders, keeps what older versions had and empties the workspace.</summary>
     public static void Start()
     {
         try
@@ -335,14 +337,38 @@ public static class AssetLibrary
             var old = Path.Combine(AppContext.BaseDirectory, "library");
             if (Directory.Exists(old) && !Directory.Exists(Folder)) Directory.Move(old, Folder);
             foreach (var name in new[] { "decals", "brushes", "fonts" }) Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, name));
+            Unpack();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { App.Log(e); }
         ForgetImports();
     }
 
+    // Puts back the standard stamps that are missing.
+    private static void Unpack()
+    {
+        var program = typeof(AssetLibrary).Assembly;
+        foreach (var resource in program.GetManifestResourceNames())
+        {
+            if (!resource.StartsWith("stamp|", StringComparison.Ordinal)) continue;
+            var relative = resource["stamp|".Length..].Replace('\\', '/').Replace("Numeros/", "Números/");
+            var target = Path.Combine(Folder, Standard, relative.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(target)) continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            using var source = program.GetManifestResourceStream(resource)!;
+            using var file = File.Create(target);
+            source.CopyTo(file);
+        }
+    }
+
     public static void ForgetImports()
     {
-        try { if (Directory.Exists(Temporary)) Directory.Delete(Temporary, true); }
+        try
+        {
+            var older = Path.Combine(AppContext.BaseDirectory, "temp-imports");
+            foreach (var folder in new[] { older, Temporary })
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            Directory.CreateDirectory(Temporary);
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { App.Log(e); }
     }
 
@@ -357,25 +383,30 @@ public static class AssetLibrary
     public static string PathOf(string id) => Path.Combine(IsImported(id) ? Temporary : Folder,
         (IsImported(id) ? id[Imported.Length..] : id).Replace('/', Path.DirectorySeparatorChar));
 
-    /// <summary>Copies files, and everything inside folders, into the library.</summary>
-    public static (int Added, int Ignored) Import(IEnumerable<string> paths)
+    /// <summary>
+    /// Copies files, and everything inside folders. Temporary ones go to the workspace; the others stay:
+    /// a folder under its own name, loose files into the folder "into".
+    /// </summary>
+    public static (int Added, int Ignored) Import(IEnumerable<string> paths, bool temporary, string into = "Minhas imagens")
     {
         var added = 0;
         var ignored = 0;
+        var root0 = temporary ? Temporary : Folder;
         foreach (var path in paths)
         {
             var folder = Directory.Exists(path);
             var files = folder
                 ? Directory.EnumerateFiles(path, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).ToList()
                 : new List<string> { path };
-            var root = folder ? Path.GetFileName(Path.TrimEndingDirectorySeparator(path)) : "";
+            var name = folder ? Path.GetFileName(Path.TrimEndingDirectorySeparator(path)).TrimEnd(':', '\\') : "";
             foreach (var file in files)
             {
                 if (!ImageFiles.Supported(file)) { ignored++; continue; }
                 try
                 {
-                    var relative = folder ? Path.Combine(root.TrimEnd(':', '\\'), Path.GetRelativePath(path, file)) : Path.GetFileName(file);
-                    if (Store(Temporary, relative, File.ReadAllBytes(file)).New) added++;
+                    var relative = folder ? Path.Combine(name, Path.GetRelativePath(path, file))
+                        : Path.Combine(temporary ? "" : into.Replace('/', Path.DirectorySeparatorChar), Path.GetFileName(file));
+                    if (Store(root0, relative, File.ReadAllBytes(file)).New) added++;
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { ignored++; }
             }

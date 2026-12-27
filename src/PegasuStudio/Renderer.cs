@@ -524,6 +524,12 @@ float4 PS(V i) : SV_Target
         finally { Image.Unlock(); }
     }
 
+    /// <summary>Frees the texture of a picture that will not be shown again.</summary>
+    public void Forget(Picture picture)
+    {
+        if (_pictures.Remove(picture, out var view)) view.Dispose();
+    }
+
     private void Draw(GpuMesh mesh, Matrix4x4 viewProjection, Vector3 eye, bool bare, bool lit,
         in BrushPreview preview, Func<GpuMesh, bool> isTarget, float alpha)
     {
