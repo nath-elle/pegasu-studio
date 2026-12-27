@@ -105,7 +105,7 @@ public partial class CarView
 
         var top = Between(tl, tr);
         var out_ = top - middle;
-        if (out_.Length < 1) out_ = new Vector(0, -1);
+        if (out_.Length < 1) out_ = new System.Windows.Vector(0, -1);
         out_.Normalize();
         var turn = top + out_ * 30;
         Line(top, turn, "#FFFFFF", 1);
@@ -128,7 +128,7 @@ public partial class CarView
             _handles.Add((at, kind, 0, 0));
         }
         Round(turn, Handle.Turn, "M19,8 A8,8 0 1 0 20,13 M20,3 L20,9 L14,9", "");
-        Round(turn + new Vector(32, 0), Handle.Mirror, "M12,3 L12,21 M9,7 L3,12 L9,17 Z M15,7 L21,12 L15,17 Z", "");
+        Round(turn + new System.Windows.Vector(32, 0), Handle.Mirror, "M12,3 L12,21 M9,7 L3,12 L9,17 Z M15,7 L21,12 L15,17 Z", "");
     }
 
     private void Line(Point a, Point b, string colour, double thickness) =>
