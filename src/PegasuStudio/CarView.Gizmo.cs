@@ -159,30 +159,30 @@ public partial class CarView
 
     private void DragHandle(Point at)
     {
-        if (_handleFrom is not { } from || Local(at, from) is not { } now) return;
+        if (_handleFrom is not { } source || Local(at, source) is not { } now) return;
         Decal next;
         if (_handle == Handle.Turn)
         {
-            var angle = from.Angle + MathF.Atan2(now.Y, now.X) - MathF.Atan2(_handleStart.Y, _handleStart.X);
+            var angle = source.Angle + MathF.Atan2(now.Y, now.X) - MathF.Atan2(_handleStart.Y, _handleStart.X);
             if (Settings.Current.Snap)
             {
                 var step = MathF.PI / 4;
                 var nearest = MathF.Round(angle / step) * step;
                 if (MathF.Abs(angle - nearest) < 4 * MathF.PI / 180) angle = nearest;
             }
-            next = from with { Angle = MathF.IEEERemainder(angle, MathF.Tau) };
+            next = source with { Angle = MathF.IEEERemainder(angle, MathF.Tau) };
         }
         else if (_handle == Handle.Corner)
         {
             var factor = now.Length() / MathF.Max(0.001f, _handleStart.Length());
-            factor = Math.Clamp(factor, 0.01f / MathF.Max(from.Width, from.Height), 20 / MathF.Max(from.Width, from.Height));
-            next = from with { Width = from.Width * factor, Height = from.Height * factor };
+            factor = Math.Clamp(factor, 0.01f / MathF.Max(source.Width, source.Height), 20 / MathF.Max(source.Width, source.Height));
+            next = source with { Width = source.Width * factor, Height = source.Height * factor };
         }
         else
         {
             next = _handleX != 0
-                ? from with { Width = Math.Clamp(from.Width + 2 * _handleX * (now.X - _handleStart.X), 0.005f, 20) }
-                : from with { Height = Math.Clamp(from.Height + 2 * _handleY * (now.Y - _handleStart.Y), 0.005f, 20) };
+                ? source with { Width = Math.Clamp(source.Width + 2 * _handleX * (now.X - _handleStart.X), 0.005f, 20) }
+                : source with { Height = Math.Clamp(source.Height + 2 * _handleY * (now.Y - _handleStart.Y), 0.005f, 20) };
         }
         _draft = next;
         Lift();
