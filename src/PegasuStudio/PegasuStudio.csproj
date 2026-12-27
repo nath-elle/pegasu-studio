@@ -7,10 +7,10 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>PEGASU Studio</AssemblyName>
     <RootNamespace>PegasuStudio</RootNamespace>
-    <Version>0.6.1</Version>
+    <Version>0.6.2</Version>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Stamps that come with the program, drawn for PEGASU. -->
+    <!-- Official stamps that come with the program: chosen by the owner, put in Stamps/. -->
     <EmbeddedResource Include="Stamps\**\*.png" LogicalName="stamp.%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>

@@ -2,6 +2,9 @@
 
 Editor de skins para Assetto Corsa (Windows). / Assetto Corsa skin editor (Windows).
 
+## Versão 0.6.2
+- As estampas de teste saíram; `decals/Padrão` fica para as oficiais
+
 ## Versão 0.6.1
 - Corrigido: erro em sequência ao voltar para a Home depois de salvar uma skin
 - Estampas padrão em `decals/Padrão`; pastas e imagens importadas ficam guardadas; `temp/workspace` para as temporárias

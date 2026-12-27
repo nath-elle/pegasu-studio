@@ -114,7 +114,7 @@ public partial class CarView
     // Every folder with images, the folders above them, and the workspace even when empty.
     private static List<string> Folders()
     {
-        var all = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "~" };
+        var all = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { AssetLibrary.Standard, "~" };
         foreach (var id in AssetLibrary.List())
             for (var folder = FolderOf(id); folder.Length > 0; folder = FolderOf(folder)) all.Add(folder);
         return all.OrderBy(f => !f.StartsWith(AssetLibrary.Standard, StringComparison.OrdinalIgnoreCase))
@@ -220,9 +220,8 @@ public partial class CarView
         try
         {
             Mouse.OverrideCursor = Cursors.Wait;
-            // Loose images join the folder on screen, unless that is the standard one.
-            var into = _folderShown != null && !_folderShown.StartsWith('~')
-                && !_folderShown.StartsWith(AssetLibrary.Standard, StringComparison.OrdinalIgnoreCase) ? _folderShown : "Minhas imagens";
+            // Loose images join the folder on screen.
+            var into = _folderShown != null && !_folderShown.StartsWith('~') ? _folderShown : "Minhas imagens";
             var (added, ignored) = await Task.Run(() => AssetLibrary.Import(paths, temporary, into));
             Mouse.OverrideCursor = null;
             _shapesTab = false;
