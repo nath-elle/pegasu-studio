@@ -2,6 +2,13 @@
 
 Editor de skins para Assetto Corsa (Windows). / Assetto Corsa skin editor (Windows).
 
+## Versão 0.6.1
+- Corrigido: erro em sequência ao voltar para a Home depois de salvar uma skin
+- Estampas padrão em `decals/Padrão`; pastas e imagens importadas ficam guardadas; `temp/workspace` para as temporárias
+- Alças no objeto selecionado (redimensionar, esticar, girar, espelhar), guias de alinhamento e movimento ao vivo
+- A posição das janelas é lembrada
+- Cópias de recuperação com o histórico em `temp/recovery`, no menu Arquivo
+
 ## Versão 0.6.0
 - Janela Estampa com tamanho, esticar, opacidade, ângulo, virar, alinhamento e cor (original, tingida ou chapada)
 - Roda de cores com anel de matiz e triângulo, e paleta
