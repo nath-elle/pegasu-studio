@@ -43,7 +43,10 @@ internal static class Bc7
         mean /= 16;
 
         // The direction the colours of the block spread along.
-        var axis = high - low;
+        // Starting from the colour farthest from the average also covers opposite colours, such as red and green.
+        var axis = Vector4.Zero;
+        foreach (var p in block)
+            if (Vector4.DistanceSquared(p, mean) > axis.LengthSquared()) axis = p - mean;
         for (var step = 0; step < 6 && axis.LengthSquared() > 0; step++)
         {
             var next = Vector4.Zero;

@@ -140,6 +140,9 @@ public partial class CarView
         var back = Bc7.Decode(packed, 0, 64, 64);
         var error = back == null ? 999 : data.Zip(back.Data).Average(p => Math.Abs(p.First - p.Second));
         check(packed.Length == 64 * 64 && error < 4, $"compression keeps the picture (mean difference {error:0.00})");
+        var opposite = Enumerable.Range(0, 16).SelectMany(i => i % 2 == 0 ? new byte[] { 0, 0, 255, 255 } : new byte[] { 0, 255, 0, 255 }).ToArray();
+        var both = Bc7.Decode(Bc7.Encode(new Pixels(4, 4, opposite)), 0, 4, 4);
+        check(both != null && opposite.Zip(both.Data).All(p => Math.Abs(p.First - p.Second) <= 3), "opposite colours survive");
         check(back != null && Enumerable.Range(0, 64 * 32).All(i => back.Data[i * 4 + 3] == 255), "opaque stays opaque");
     }
 
