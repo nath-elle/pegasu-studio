@@ -84,7 +84,11 @@ public sealed class Picture
         Vector4 wx = Weights(x - x0), wy = Weights(y - y0);
         Vector4 Line(int row) => Texel(image, x0 - 1, row) * wx.X + Texel(image, x0, row) * wx.Y
             + Texel(image, x0 + 1, row) * wx.Z + Texel(image, x0 + 2, row) * wx.W;
-        return Line(y0 - 1) * wy.X + Line(y0) * wy.Y + Line(y0 + 1) * wy.Z + Line(y0 + 2) * wy.W;
+        var value = Line(y0 - 1) * wy.X + Line(y0) * wy.Y + Line(y0 + 1) * wy.Z + Line(y0 + 2) * wy.W;
+        // The curve can overshoot and draw a thin darker or lighter line beside an edge:
+        // never go beyond the four pixels around the point.
+        Vector4 a = Texel(image, x0, y0), b = Texel(image, x0 + 1, y0), c = Texel(image, x0, y0 + 1), d = Texel(image, x0 + 1, y0 + 1);
+        return Vector4.Clamp(value, Vector4.Min(Vector4.Min(a, b), Vector4.Min(c, d)), Vector4.Max(Vector4.Max(a, b), Vector4.Max(c, d)));
     }
 }
 

@@ -108,6 +108,13 @@ public partial class CarView
         edge.Sample(1.75f / 4, 0.5f, 0.01f, 0.04f, out var b, out _, out _, out var a);
         check(b < 58 && a == 255, $"enlarged picture stays crisp ({b:0})");
 
+        // No line beside the edge: just inside the dark side it stays dark, just inside the light side light.
+        var wide = new byte[] { 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255 };
+        var halo = new Picture("halo", wide, new Pixels(4, 1, (byte[])wide.Clone()));
+        halo.Sample(1.2f / 4, 0.5f, 0.01f, 0.04f, out var dark, out _, out _, out _);
+        halo.Sample(2.8f / 4, 0.5f, 0.01f, 0.04f, out var lit, out _, out _, out _);
+        check(dark == 0 && lit == 255, $"no halo beside edges ({dark:0} {lit:0})");
+
         // Reduced: fine stripes become their average instead of jagged patterns.
         var stripes = Enumerable.Range(0, 64 * 64 * 4).Select(i => i % 4 == 3 || i / 4 % 2 == 0 ? (byte)255 : (byte)0).ToArray();
         var fine = new Picture("fine", stripes, new Pixels(64, 64, stripes));
