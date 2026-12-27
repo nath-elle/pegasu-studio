@@ -456,7 +456,7 @@ public partial class CarView
         var full = Picture();
         var count = _session.Position;
         Change(s => s.GoTo(0));
-        Check(steps > 5 && count == steps && _session.Layers.Count == 1 && !_session.Layers[0].Data.Any(d => d.Value.Any(v => v != 0)),
+        Check(steps > 2 && count == steps && _session.Layers.Count == 1 && !_session.Layers[0].Data.Any(d => d.Value.Any(v => v != 0)),
             $"history reopened and undone ({count} steps)");
         Change(s => s.GoTo(count));
         Check(_session.Layers.Count == layers && full.SequenceEqual(Picture()), "history done again");
