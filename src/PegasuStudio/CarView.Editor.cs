@@ -315,7 +315,7 @@ public partial class CarView
         _sizeText = null;
         Options.Children.Add(Ui.Group(ToolName(_tool).ToUpperInvariant()));
 
-        if (_tool is not (Tool.Navigate or Tool.Picker or Tool.Transform))
+        if (_tool is not (Tool.Navigate or Tool.Picker or Tool.Transform) && !(_tool == Tool.Cut && _cutBox))
         {
             // Logarithmic: fine control from 1 mm to 2 m.
             _sizeSlider = Ui.Slider(0, 1, Math.Log(_size / 0.001) / Math.Log(2000), t => SetSize(0.001 * Math.Pow(2000, t), false), 130);
@@ -407,8 +407,9 @@ public partial class CarView
         var texel = hit.MetresPerUv / size;
         if (!(texel > 0)) return;
         var across = PendingWidth / texel;
-        _density.Text = L.T($"Aqui: {across:0} px na textura (imagem: {_picture.Width} px)",
-            $"Here: {across:0} px on the texture (picture: {_picture.Width} px)");
+        _density.Text = $"{across:0} / {_picture.Width} px"; // short, so the bar stays on one line
+        _density.ToolTip = L.T($"Neste ponto a imagem ganha {across:0} px de largura na textura. O arquivo tem {_picture.Width} px.",
+            $"At this spot the picture gets {across:0} px of width on the texture. The file has {_picture.Width} px.");
     }
 
     private string SizeText() => _size < 0.01 ? $"{_size * 1000:0.0} mm" : $"{_size * 100:0.0} cm";
