@@ -2,6 +2,12 @@
 
 Editor de skins para Assetto Corsa (Windows). / Assetto Corsa skin editor (Windows).
 
+## Versão 0.6.0
+- Janela Estampa com tamanho, esticar, opacidade, ângulo, virar, alinhamento e cor (original, tingida ou chapada)
+- Roda de cores com anel de matiz e triângulo, e paleta
+- Pasta `decals` ao lado do programa (subpastas viram opções na lista); a antiga `library` é renomeada para ela
+- Imagens e pastas importadas valem só até fechar o programa
+
 ## Versão 0.5.6
 - Ampliação de imagens sem filete escuro ou claro ao lado das bordas
 - 0.5.5: compressão mantém cores opostas no mesmo bloco
