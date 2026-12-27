@@ -319,7 +319,7 @@ public partial class CarView
         _sizeText = null;
         Options.Children.Add(Ui.Group(ToolName(_tool).ToUpperInvariant()));
 
-        if (_tool is not (Tool.Navigate or Tool.Picker or Tool.Transform) && !(_tool == Tool.Cut && _cutBox))
+        if (_tool is not (Tool.Navigate or Tool.Picker or Tool.Transform) && !IsStamp(_tool) && !(_tool == Tool.Cut && _cutBox))
         {
             // Logarithmic: fine control from 1 mm to 2 m.
             _sizeSlider = Ui.Slider(0, 1, Math.Log(_size / 0.001) / Math.Log(2000), t => SetSize(0.001 * Math.Pow(2000, t), false), 130);
@@ -332,11 +332,12 @@ public partial class CarView
             if (_tool is Tool.Brush or Tool.Eraser || IsMaskTool(_tool))
                 Options.Children.Add(Ui.Group(L.T("Dureza", "Hardness"), Ui.Slider(0, 1, _hardness, v => _hardness = v, 80)));
             Options.Children.Add(Ui.Group(L.T("Opacidade", "Opacity"), Ui.Slider(0.02, 1, _opacity, v => _opacity = v, 80)));
-            if (IsStamp(_tool))
-                Options.Children.Add(Ui.Group("", Ui.Button(L.T("Cada objeto em nova camada", "New layer per object"),
-                    () => { _shapeLayer = !_shapeLayer; DrawOptions(); }, _shapeLayer),
-                    Ui.Button(L.T("Ajustar à mão ao colocar", "Apply by hand when placing"), () => { _cutOnPlace = !_cutOnPlace; DrawOptions(); }, _cutOnPlace)));
         }
+        if (IsStamp(_tool))
+            Options.Children.Add(Ui.Group("", Ui.Button(L.T("Nova camada", "New layer"),
+                () => { _shapeLayer = !_shapeLayer; DrawOptions(); }, _shapeLayer, L.T("Cada objeto entra numa camada própria", "Each object gets its own layer")),
+                Ui.Button(L.T("Aplicar à mão", "Apply by hand"), () => { _cutOnPlace = !_cutOnPlace; DrawOptions(); }, _cutOnPlace,
+                    L.T("Depois de colocar, escolha com pincel ou área o que fica", "After placing, choose what stays with a brush or a rectangle"))));
         if (_tool == Tool.Cut)
             Options.Children.Add(Ui.Group(L.T("Aplicar", "Apply"),
                 Ui.Button(L.T("Pincel", "Brush"), () => { _cutBox = false; DrawOptions(); }, !_cutBox),
@@ -367,19 +368,16 @@ public partial class CarView
         var sides = new List<UIElement>
         {
             Ui.Button(L.T("Espelhar", "Mirror"), () => { _mirror = !_mirror; DrawOptions(); }, _mirror,
-                L.T("Pinta ou cola também no outro lado do carro", "Also paints or places on the other side of the car")),
-            Ui.Button(L.T("Não atravessar", "Front only"), () => { ToggleFront(); FillStamp(); }, Settings.Current.FrontOnly,
-                L.T("Não pinta o que está escondido atrás da lataria", "Leaves surfaces behind the bodywork alone"))
+                L.T("Pinta ou cola também no outro lado do carro", "Also paints or places on the other side of the car"))
         };
+        if (!IsStamp(_tool)) // stamps have it in the adjust window
+            sides.Add(Ui.Button(L.T("Não atravessar", "Front only"), ToggleFront, Settings.Current.FrontOnly,
+                L.T("Não pinta o que está escondido atrás da lataria", "Leaves surfaces behind the bodywork alone")));
         if (_mirror && IsStamp(_tool))
             sides.Insert(1, Ui.Button(L.T("Invertido", "Reversed"), () => { _mirrorReversed = !_mirrorReversed; DrawOptions(); }, _mirrorReversed,
                 L.T("Desligado, texto e logo continuam legíveis do outro lado", "Off, text and logos stay readable on the other side")));
         Options.Children.Add(Ui.Group("", sides.ToArray()));
 
-        if (IsStamp(_tool))
-            Options.Children.Add(Ui.Group("", Ui.Button(L.T("Reto no carro", "Level with car"), () => { _straight = !_straight; DrawOptions(); }, _straight,
-                L.T("Ligado: a estampa fica alinhada com o horizonte e o carro. Desligado: segue o ângulo da sua visão.",
-                    "On: the stamp stays level with the horizon and the car. Off: it follows the angle of your view."))));
         if (_tool == Tool.Image && _picture != null) Options.Children.Add(Ui.Group("", Fresh(_density)));
         Options.Children.Add(Ui.Group("", Ui.Menu(L.T($"Textura {Settings.Current.TextureSize} px  ▾", $"Texture {Settings.Current.TextureSize} px  ▾"), () =>
             new[] { 2048, 4096, 8192 }.Select(size => (
