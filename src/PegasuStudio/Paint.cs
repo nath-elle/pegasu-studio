@@ -54,6 +54,7 @@ public sealed record Decal
     public bool Flip { get; init; }
     public int Tint { get; init; }               // image colours: 0 own, 1 multiplied by Color, 2 Color only
     public IReadOnlyList<int>? Parts { get; init; } // only these parts of the car
+    public bool Front { get; init; }             // skips what is covered by other surfaces
     public ObjectMask? Mask { get; init; }       // which parts of the object show
 
     public Stamp ToStamp()
@@ -464,12 +465,30 @@ public sealed class PaintSession
     public Layer ActiveLayer => Layers[Active];
     public bool Painting { get; private set; }
 
+    /// <summary>Every surface of the car, to know what is covered.</summary>
+    public Func<IReadOnlyList<GpuMesh>>? Occluders;
+
+    /// <summary>The brush leaves covered surfaces alone.</summary>
+    public bool FrontOnly;
+
+    private readonly Dictionary<Segment, Shield> _shields = new();
+
+    private Shield ShieldOf(in Segment segment)
+    {
+        if (_shields.TryGetValue(segment, out var shield)) return shield;
+        var s = segment.Stamp;
+        var half = MathF.Max(s.HalfWidth, s.HalfHeight) + Vector3.Distance(segment.From, s.Center) / 2;
+        return _shields[segment] = Shield.Build(Occluders?.Invoke() ?? Array.Empty<GpuMesh>(), (segment.From + s.Center) / 2,
+            s.Normal, s.Right, s.Up, half, s.Depth);
+    }
+
     // ---------- painting ----------
 
     /// <summary>Starts a stroke. A new layer, when given, is part of the same history step.</summary>
     public void Begin(Layer? newLayer = null)
     {
         _stroke.Clear();
+        _shields.Clear();
         _newLayer = newLayer;
         if (newLayer != null)
         {
@@ -573,6 +592,7 @@ public sealed class PaintSession
                                 var s = segment.Stamp;
                                 segment.DistanceTo(point, out var d);
                                 if (MathF.Abs(Vector3.Dot(d, s.Normal)) > s.Depth) continue;
+                                if (FrontOnly && ShieldOf(segment).Hidden(point)) continue;
                                 var distance = s.Distance(Vector3.Dot(d, s.Right), Vector3.Dot(d, s.Up));
                                 var here = MathF.Min(0.5f - distance / texel, 1);
                                 var soft = (1 - hardness) * MathF.Min(s.HalfWidth, s.HalfHeight);
@@ -804,10 +824,16 @@ public sealed class PaintSession
         var key = decal with { Mask = null };
         if (_cache != null && _cache.TryGetValue(key, out var known)) return known;
         var result = new List<(PaintDocument, Dictionary<int, RasterTile>)>();
+        Shield? shield = null;
+        if (decal.Front && Occluders != null)
+        {
+            var s = decal.ToStamp();
+            shield = Shield.Build(Occluders(), s.Center, s.Normal, s.Right, s.Up, s.Reach, s.Depth);
+        }
         if (Resolve != null)
             foreach (var target in Resolve(decal))
             {
-                var tiles = Rasterize(decal, target);
+                var tiles = Rasterize(decal, target, shield);
                 if (tiles.Count > 0) result.Add((target.Document, tiles));
             }
         if (_cache != null) _cache[key] = result;
@@ -891,7 +917,7 @@ public sealed class PaintSession
     }
 
     // The object alone, in tiles of straight-alpha BGRA. Where UV seams overlap, the strongest value wins.
-    private static Dictionary<int, RasterTile> Rasterize(Decal decal, DecalTarget target)
+    private static Dictionary<int, RasterTile> Rasterize(Decal decal, DecalTarget target, Shield? shield)
     {
         const int tile = PaintDocument.Tile, block = 16;
         var doc = target.Document;
@@ -962,7 +988,7 @@ public sealed class PaintSession
                             if (MathF.Abs(Vector3.Dot(d, s.Normal)) > s.Depth) continue;
                             float lx = Vector3.Dot(d, s.Right), ly = Vector3.Dot(d, s.Up);
                             var cover = MathF.Min(0.5f - s.Distance(lx, ly) / texel, 1);
-                            if (cover <= 0) continue;
+                            if (cover <= 0 || shield?.Hidden(s.Center + d) == true) continue;
 
                             var alpha = cover * decal.Opacity;
                             var paint = colour;

@@ -52,7 +52,7 @@ public static class Ui
         Tool.Eraser => "M3,16 L13,5 L21,12 L13,21 L8,21 Z M8,11 L16,18 M13,21 L22,21",
         Tool.Picker => "M14,4 L20,10 M17,7 L7,17 L3,21 L4,16 L14,6 M15,3 C19,0 24,5 21,9",
         Tool.Image => "M3,4 L21,4 L21,20 L3,20 Z M5,18 L10,11 L14,16 L16,13 L19,18 M16,7 L17,8",
-        Tool.Transform => "M9,15 L2,15 L2,2 L18,2 L18,9 M4,12 L7.5,7.5 L10,10 M10,9 L10,21 L13.2,18 L15.5,23 L18,22 L15.8,17 L20,17 Z", // pointer over a picture
+        Tool.Transform => "M6,2 L6,19 L10.5,15 L13.5,22 L16.5,20.7 L13.5,14 L19,14 Z", // pointer
         Tool.ObjectEraser => "M3,16 L13,5 L21,12 L13,21 L8,21 Z M8,11 L16,18 M2,2 L8,2 L8,8 L2,8 Z",
         Tool.Cut => "M6,3 L16,16 M18,3 L8,16 M6,19 m-3,0 a3,3 0 1 0 6,0 a3,3 0 1 0 -6,0 M18,19 m-3,0 a3,3 0 1 0 6,0 a3,3 0 1 0 -6,0",
         Tool.Rectangle => "M2,6 L22,6 L22,18 L2,18 Z",

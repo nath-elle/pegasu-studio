@@ -202,7 +202,7 @@ public partial class CarView
 
         check(Folders().Contains(AssetLibrary.Standard), "standard folder listed");
         AssetLibrary.Import(new[] { Path.Combine(sources, "sticker.png") }, false);
-        check(File.Exists(Path.Combine(AssetLibrary.Folder, "Minhas imagens", "sticker.png")), "kept image");
+        check(File.Exists(Path.Combine(AssetLibrary.Folder, AssetLibrary.Kept, "sticker.png")), "kept image");
 
         DrawAssetsPanel();
         UseAsset("~/pictures/inner/sticker.png");
@@ -225,9 +225,15 @@ public partial class CarView
         check(Yellow(Seen(left)) && !Yellow(Seen(right)) && Seen(right).G < 230, $"image the right way round ({Seen(left)} {Seen(right)})");
 
         SetTool(Tool.Transform);
+        Deselect();
         check(Grab(left), "object found under the mouse");
         PaintUp();
-        check(Selected, "object selected");
+        check(Selected && _panels["adjust"].State.Open, "object selected, adjust window shown");
+        Grab(left);
+        PaintUp();
+        check(!Selected && !_panels["adjust"].State.Open, "second click lets go");
+        Grab(left);
+        PaintUp();
         var steps = _session.Position;
         Edit(d => d with { Flip = true }, true);
         check(_session.Position == steps + 1 && Yellow(Seen(right)) && !Yellow(Seen(left)), "object flipped");
@@ -345,6 +351,74 @@ public partial class CarView
         SetTool(Tool.Brush);
     }
 
+    private void MirrorTest(Point centre, Action<bool, string> check)
+    {
+        // Seen from the other side, the mirrored screen position is the mirrored spot of the car.
+        var at = centre + new System.Windows.Vector(-90, -50);
+        var other = new Point(Stage.ActualWidth - at.X, at.Y);
+        Color There(Point p)
+        {
+            var yaw = _yaw;
+            _yaw = -yaw;
+            var hit = Raycast(p, IsTarget)!.Value;
+            _yaw = yaw;
+            return _session.Documents[hit.Mesh.Diffuse!].Sample(hit.Uv);
+        }
+        var teal = Color.FromRgb(0, 128, 128);
+        _mirror = true;
+        SetTool(Tool.Brush);
+        SetSize(0.1);
+        SetColor(teal, false);
+        PaintDown(at);
+        PaintUp();
+        check(There(other).Equals(teal), $"brush mirrored ({There(other)})");
+        Undo();
+        check(!There(other).Equals(teal), "mirrored stroke undone");
+        SetTool(Tool.Square);
+        SetSize(0.2);
+        var before = _session.Layers.Sum(l => l.Objects.Count);
+        PaintDown(at);
+        check(_session.Layers.Sum(l => l.Objects.Count) == before + 2 && There(other).Equals(teal), "shape placed on both sides");
+        Undo();
+        _mirror = false;
+
+        SetTool(Tool.Transform);
+        Deselect();
+        SetTool(Tool.Brush);
+        PaintDown(at);
+        PaintUp();
+        SetTool(Tool.Transform);
+        Grab(at);
+        PaintUp();
+        check(_paintLayer != null, "pointer picks brush paint");
+        Deselect();
+        Undo();
+
+        // A surface with another one in front of it is covered.
+        var shield = new Shield(System.Numerics.Vector3.Zero, System.Numerics.Vector3.UnitZ, System.Numerics.Vector3.UnitX,
+            System.Numerics.Vector3.UnitY, 0.5f, 0.3f);
+        shield.Add(new(-1, -1, 0), new(1, -1, 0), new(0, 1, 0));
+        check(shield.Hidden(new(0, 0, -0.2f)) && !shield.Hidden(new(0, 0, 0)) && !shield.Hidden(new(0.45f, 0.45f, -0.2f)),
+            "covered surfaces are left alone");
+    }
+
+    private void TextTest(Action<bool, string> check)
+    {
+        _textTab = true;
+        DrawAssetsPanel();
+        SetColor(Color.FromRgb(255, 255, 255), false);
+        _words.Text = "PEGASU 7";
+        UseText();
+        check(_tool == Tool.Image && _picture != null && _picture.Width > 1500 && FontList().Count > 5,
+            $"text becomes a large stamp ({_picture?.Width} x {_picture?.Height})");
+        _textTab = false;
+        _folderShown = AssetLibrary.Shapes;
+        DrawAssetsPanel();
+        check(_assetGrid.Children.Count >= ShapeTools.Length && Folders()[0] == "~", "shapes and folders listed");
+        _folderShown = null;
+        SetTool(Tool.Brush);
+    }
+
     internal async Task SelfTest(string folder, string log)
     {
         void Say(string text) => File.AppendAllText(log, text + "\n");
@@ -428,6 +502,8 @@ public partial class CarView
         SetIsolate(false);
 
         await ObjectTest(folder, centre, Check);
+        MirrorTest(centre, Check);
+        TextTest(Check);
         var layers = _session.Layers.Count;
 
         _folderName.Text = "pegasu_selftest";

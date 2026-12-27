@@ -86,6 +86,7 @@ public partial class CarView
         Stage.LostMouseCapture += (_, _) => PaintUp();
         PreviewKeyDown += Shortcut;
         _session.Resolve = Resolve;
+        _session.Occluders = () => _renderer?.Meshes ?? (IReadOnlyList<GpuMesh>)Array.Empty<GpuMesh>();
         SetupObjects();
         SetupDrop();
         SetupView2D();
@@ -137,7 +138,7 @@ public partial class CarView
         "color" => new PanelState { X = -191, Y = 1, Width = 190, Height = 286 },
         "layers" => new PanelState { X = -190, Y = 288, Width = 189, Height = 256 },
         "parts" => new PanelState { X = -421, Y = -145, Width = 226, Height = 130 },
-        "adjust" => new PanelState { X = -450, Y = 8, Width = 250, Height = 390, Open = false },
+        "adjust" => new PanelState { X = -450, Y = 8, Width = 250, Height = 480, Open = false },
         "history" => new PanelState { X = 192, Y = 1, Width = 200, Height = 260, Open = false },
         _ => new PanelState { X = -450, Y = 8, Width = 250, Height = 520, Open = false }
     };
@@ -269,9 +270,9 @@ public partial class CarView
         Tool.Eraser => L.T("Borracha", "Eraser"),
         Tool.Picker => L.T("Conta-gotas", "Picker"),
         Tool.Image => L.T("Imagem", "Image"),
-        Tool.Transform => L.T("Ajustar objeto", "Adjust object"),
+        Tool.Transform => L.T("Ponteiro", "Pointer"),
         Tool.ObjectEraser => L.T("Borracha de objetos", "Object eraser"),
-        Tool.Cut => L.T("Recortar objeto", "Cut out object"),
+        Tool.Cut => L.T("Aplicar manualmente", "Apply by hand"),
         Tool.Rectangle => L.T("Retângulo", "Rectangle"),
         Tool.Square => L.T("Quadrado", "Square"),
         Tool.Triangle => L.T("Triângulo", "Triangle"),
@@ -288,17 +289,20 @@ public partial class CarView
         _angle = 0;
         _preview.Active = false;
         _redraw = true;
+        if (tool != Tool.Transform) _paintLayer = null;
         DrawToolbar();
         DrawOptions();
-        if (_shapesTab) FillShapes();
+        MarkAssets();
         FillAdjust();
+        if (IsStamp(tool)) ShowAdjust(true);
+        else if (tool is not (Tool.Transform or Tool.Cut)) ShowAdjust(false);
     }
 
     private void DrawToolbar()
     {
         Toolbar.Children.Clear();
         // Shapes and images live in the inventory.
-        foreach (var tool in new[] { Tool.Navigate, Tool.Transform, Tool.Brush, Tool.Eraser, Tool.ObjectEraser, Tool.Cut, Tool.Picker })
+        foreach (var tool in new[] { Tool.Transform, Tool.Navigate, Tool.Brush, Tool.Eraser, Tool.ObjectEraser, Tool.Cut, Tool.Picker })
         {
             var button = Ui.Button(Ui.Shape(Ui.Icon(tool), Ui.Brush("#EAF4FF")), () => SetTool(tool), tool == _tool, ToolName(tool));
             button.Padding = new Thickness(8);
@@ -331,10 +335,10 @@ public partial class CarView
             if (IsStamp(_tool))
                 Options.Children.Add(Ui.Group("", Ui.Button(L.T("Cada objeto em nova camada", "New layer per object"),
                     () => { _shapeLayer = !_shapeLayer; DrawOptions(); }, _shapeLayer),
-                    Ui.Button(L.T("Recortar ao aplicar", "Cut out when placing"), () => { _cutOnPlace = !_cutOnPlace; DrawOptions(); }, _cutOnPlace)));
+                    Ui.Button(L.T("Ajustar à mão ao colocar", "Apply by hand when placing"), () => { _cutOnPlace = !_cutOnPlace; DrawOptions(); }, _cutOnPlace)));
         }
         if (_tool == Tool.Cut)
-            Options.Children.Add(Ui.Group(L.T("Recorte", "Cut"),
+            Options.Children.Add(Ui.Group(L.T("Aplicar", "Apply"),
                 Ui.Button(L.T("Pincel", "Brush"), () => { _cutBox = false; DrawOptions(); }, !_cutBox),
                 Ui.Button(L.T("Retângulo", "Rectangle"), () => { _cutBox = true; DrawOptions(); }, _cutBox,
                     L.T("Arraste para marcar uma área", "Drag to mark an area")),
@@ -360,6 +364,18 @@ public partial class CarView
                     "On: while moving, it catches the height and axis of other stamps and the middle of the car; while turning, every 45°."))));
         if (_tool is Tool.Navigate or Tool.Transform || IsMaskTool(_tool)) return;
 
+        var sides = new List<UIElement>
+        {
+            Ui.Button(L.T("Espelhar", "Mirror"), () => { _mirror = !_mirror; DrawOptions(); }, _mirror,
+                L.T("Pinta ou cola também no outro lado do carro", "Also paints or places on the other side of the car")),
+            Ui.Button(L.T("Não atravessar", "Front only"), () => { ToggleFront(); FillStamp(); }, Settings.Current.FrontOnly,
+                L.T("Não pinta o que está escondido atrás da lataria", "Leaves surfaces behind the bodywork alone"))
+        };
+        if (_mirror && IsStamp(_tool))
+            sides.Insert(1, Ui.Button(L.T("Invertido", "Reversed"), () => { _mirrorReversed = !_mirrorReversed; DrawOptions(); }, _mirrorReversed,
+                L.T("Desligado, texto e logo continuam legíveis do outro lado", "Off, text and logos stay readable on the other side")));
+        Options.Children.Add(Ui.Group("", sides.ToArray()));
+
         if (IsStamp(_tool))
             Options.Children.Add(Ui.Group("", Ui.Button(L.T("Reto no carro", "Level with car"), () => { _straight = !_straight; DrawOptions(); }, _straight,
                 L.T("Ligado: a estampa fica alinhada com o horizonte e o carro. Desligado: segue o ângulo da sua visão.",
@@ -375,6 +391,13 @@ public partial class CarView
                 },
                 Settings.Current.TextureSize == size,
                 (Action)(() => SetResolution(size)))))));
+    }
+
+    private void ToggleFront()
+    {
+        Settings.Current.FrontOnly = !Settings.Current.FrontOnly;
+        Settings.Current.Save();
+        DrawOptions();
     }
 
     private void ToggleSnap()
@@ -794,6 +817,8 @@ public partial class CarView
         _selectedLayer = null;
         _session = session;
         _session.Resolve = Resolve;
+        _session.Occluders = () => _renderer?.Meshes ?? (IReadOnlyList<GpuMesh>)Array.Empty<GpuMesh>();
+        _paintLayer = null;
         _session.Caching = IsMaskTool(_tool);
         _renderer?.SetSkin(SkinFolder);
         _unsupported.Clear();

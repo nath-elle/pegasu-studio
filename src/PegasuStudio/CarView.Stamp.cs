@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace PegasuStudio;
 
-/// <summary>Settings of the stamp, inside the Stamp panel: for the selected object, or the next one.</summary>
+/// <summary>Sliders and switches of a stamp, in the adjust window: for the selected object, or the next one.</summary>
 public partial class CarView
 {
     private bool _flip;
@@ -116,6 +116,14 @@ public partial class CarView
         }, flip, L.T("Espelha a imagem na horizontal", "Mirrors the image horizontally")));
         _stampToggles.Children.Add(Ui.Button(L.T("Reto", "Level"), () => { _straight = !_straight; DrawOptions(); FillStamp(); }, _straight,
             L.T("Alinhada com o horizonte e o carro", "Level with the horizon and the car")));
+
+        var front = decal?.Front ?? Settings.Current.FrontOnly;
+        _stampToggles.Children.Add(Ui.Button(L.T("Não atravessar", "Front only"), () =>
+        {
+            if (Adjusting) Edit(d => d with { Front = !d.Front }, true);
+            else ToggleFront();
+            FillStamp();
+        }, front, L.T("Não pinta o que está escondido atrás da lataria", "Leaves surfaces behind the bodywork alone")));
 
         void Tint(int mode, string text, string tip) => _stampToggles.Children.Add(Ui.Button(text, () =>
         {

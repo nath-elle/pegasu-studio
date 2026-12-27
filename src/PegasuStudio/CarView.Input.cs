@@ -180,6 +180,8 @@ public partial class CarView
     {
         if (segments.Count == 0) return;
         if (IsMaskTool(_tool)) { ApplyMask(segments); return; }
+        if (_mirror) segments = segments.Concat(segments.Select(s => Across(s))).ToList();
+        _session.FrontOnly = Settings.Current.FrontOnly;
         var layer = _session.ActiveLayer;
         var erase = _tool == Tool.Eraser;
         // In a layer with objects the brush paints above them; the eraser takes paint from above and below.
@@ -270,11 +272,14 @@ public partial class CarView
     private void PaintUp()
     {
         var wasDragging = _dragging;
+        var letGo = _reclick && !_moved && _handle == Handle.None;
+        _reclick = false;
         _dragging = false;
         _handle = Handle.None;
         _handleFrom = null;
         if (wasDragging) _redraw = true; // the guides go away
         CommitDraft();
+        if (letGo && wasDragging) Deselect();
         if (!_painting) return;
         FlushStroke();
         _painting = false;
@@ -404,6 +409,13 @@ public partial class CarView
     private void Shortcut(object sender, KeyEventArgs e)
     {
         if (e.OriginalSource is TextBox || _painting || _dragging) return;
+        if (e.Key == Key.Escape)
+        {
+            if (Adjusting || _paintLayer != null) Deselect();
+            else if (IsStamp(_tool)) Disarm();
+            e.Handled = true;
+            return;
+        }
         if (Adjusting)
         {
             var fast = Keyboard.Modifiers == ModifierKeys.Shift;

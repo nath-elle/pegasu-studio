@@ -26,6 +26,7 @@ public sealed class Settings
     public Dictionary<string, PanelState> Panels { get; set; } = new();
     public bool LosslessSkins { get; set; } // 32-bit skins: four times larger
     public int TextureSize { get; set; } = 4096; // longest side of a painted texture, at least
+    public bool FrontOnly { get; set; } = true; // paint does not go through to covered surfaces
     public bool Snap { get; set; } = true; // guides that align objects while they are moved
 
     public static Settings Current { get; } = Load();

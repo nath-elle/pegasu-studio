@@ -17,7 +17,8 @@ public partial class CarView
     private Layer? _selectedLayer;
     private int _selectedIndex;
     private Decal? _draft;                   // the selected object with changes not yet drawn into the texture
-    private bool _dragging, _moved;
+    private bool _dragging, _moved, _reclick;
+    private Layer? _paintLayer;                // brush paint or fill picked with the pointer
     private Vector3 _grab;
     private Point _dragFrom;
     private readonly DispatcherTimer _settle = new() { Interval = TimeSpan.FromMilliseconds(450) };
@@ -90,18 +91,23 @@ public partial class CarView
             Angle = _angle,
             Width = stamp.HalfWidth * 2,
             Height = stamp.HalfHeight * 2,
-            Parts = _isolate ? _chosen.Select(m => _renderer!.Meshes.IndexOf(m)).ToArray() : null
+            Parts = _isolate ? _chosen.Select(m => _renderer!.Meshes.IndexOf(m)).ToArray() : null,
+            Front = Settings.Current.FrontOnly
         };
+        var placed = new List<Decal> { decal };
+        // Something in the middle of the car would only land on top of itself.
+        if (_mirror && (MathF.Abs(decal.Center.X) > decal.Width / 4 || MathF.Abs(decal.Normal.X) > 0.5f))
+            placed.Add(Mirrored(decal, _mirrorReversed));
         // Above paint that already covers this spot, the object needs a layer of its own.
         if (_shapeLayer || _session.CoversTopPaint(_session.ActiveLayer, decal))
         {
             var layer = new Layer { Name = $"{name} {_session.Layers.Count}", Icon = _tool, Color = Argb(_color) };
-            layer.Objects.Add(decal);
+            layer.Objects.AddRange(placed);
             _session.AddObjectLayer(layer, ToolName(_tool));
         }
-        else _session.SetObjects(_session.ActiveLayer, _session.ActiveLayer.Objects.Append(decal), ToolName(_tool));
+        else _session.SetObjects(_session.ActiveLayer, _session.ActiveLayer.Objects.Concat(placed), ToolName(_tool));
         _selectedLayer = _session.ActiveLayer;
-        _selectedIndex = _selectedLayer.Objects.Count - 1;
+        _selectedIndex = _selectedLayer.Objects.Count - placed.Count;
         _changedSinceAutosave = _redraw = true;
         _preview.Active = false;
         FillLayers();
@@ -162,23 +168,60 @@ public partial class CarView
     private void Select(Layer layer, int index)
     {
         CommitDraft();
+        _paintLayer = null;
         _selectedLayer = layer;
         _selectedIndex = index;
         _session.Active = _session.Layers.IndexOf(layer);
         _redraw = true;
         FillLayers();
         FillAdjust();
-        if (_panels.TryGetValue("adjust", out var panel) && !panel.State.Open) panel.SetOpen(true);
+        ShowAdjust(true);
     }
 
     private void Deselect()
     {
         CommitDraft();
         _selectedLayer = null;
+        _paintLayer = null;
         _preview.Active = false;
         _redraw = true;
         FillLayers();
         FillAdjust();
+        ShowAdjust(false);
+    }
+
+    private void ShowAdjust(bool on)
+    {
+        if (_panels.TryGetValue("adjust", out var panel) && panel.State.Open != on) panel.SetOpen(on);
+    }
+
+    // The top layer with brush paint or fill at a point of the car.
+    private Layer? PaintAt(in Hit hit)
+    {
+        if (!_session.Documents.TryGetValue(hit.Mesh.Diffuse!, out var doc)) return null;
+        var x = PaintDocument.Wrap((int)MathF.Floor(hit.Uv.X * doc.Width), doc.Width);
+        var y = PaintDocument.Wrap((int)MathF.Floor(hit.Uv.Y * doc.Height), doc.Height);
+        var at = (y * doc.Width + x) * 4 + 3;
+        for (var l = _session.Layers.Count - 1; l >= 0; l--)
+        {
+            var layer = _session.Layers[l];
+            if (!layer.Visible) continue;
+            foreach (var buffers in new[] { layer.Top, layer.Data })
+                if (buffers.TryGetValue(doc.TextureName, out var data) && data[at] > 16) return layer;
+        }
+        return null;
+    }
+
+    private void PickPaint(Layer layer)
+    {
+        CommitDraft();
+        _selectedLayer = null;
+        _paintLayer = layer;
+        _session.Active = _session.Layers.IndexOf(layer);
+        _redraw = true;
+        FillLayers();
+        FillAdjust();
+        ShowAdjust(true);
     }
 
     // Press with the adjust tool: choose an object and get ready to drag it.
@@ -189,7 +232,14 @@ public partial class CarView
         _snappedX = _snappedY = false;
         if (GrabHandle(at)) return true;
         if (Raycast(at, m => m.Diffuse != null) is not { } hit) return false;
-        if (Find(hit) is not { } found) { Deselect(); return true; }
+        if (Find(hit) is not { } found)
+        {
+            if (PaintAt(hit) is { } paint && paint != _paintLayer) PickPaint(paint);
+            else Deselect();
+            return true;
+        }
+        // A second click on the same object lets go of it.
+        _reclick = SelectedDecal != null && found.Layer == _selectedLayer && found.Index == _selectedIndex;
         Select(found.Layer, found.Index);
         _grab = SelectedDecal!.Center - hit.Point;
         _dragFrom = at;
@@ -295,6 +345,7 @@ public partial class CarView
         _changedSinceAutosave = _redraw = true;
         FillLayers();
         FillAdjust();
+        ShowAdjust(false);
     }
 
     // ---------- values: of the selected object, or of what is about to be placed ----------
@@ -345,18 +396,24 @@ public partial class CarView
         }
     }
 
-    // ---------- the adjust panel ----------
+    // ---------- the adjust panel: everything about the stamp or paint that is selected ----------
+
+    private readonly StackPanel _objectExtras = new(), _paintExtras = new();
+    private Slider? _paintOpacity;
 
     private void DrawAdjustPanel()
     {
         _adjustBody.Children.Clear();
+        _objectExtras.Children.Clear();
+        _paintExtras.Children.Clear();
         _onlySelected.Clear();
         _adjustTitle.Foreground = Ui.Brush("#B9CDE4");
         _adjustBody.Children.Add(Fresh(_adjustTitle));
         _adjustBody.Children.Add(Fresh(_objectName));
         _onlySelected.Add(_objectName);
+        _adjustBody.Children.Add(Fresh(_stampBody));
 
-        void Row(string label, TextBox box)
+        void Row(Panel into, string label, TextBox box)
         {
             var row = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
             var text = Ui.Label(label);
@@ -364,36 +421,56 @@ public partial class CarView
             DockPanel.SetDock(text, Dock.Left);
             row.Children.Add(text);
             row.Children.Add(Fresh(box));
-            _adjustBody.Children.Add(row);
+            into.Children.Add(row);
         }
-        Row(L.T("Largura (cm)", "Width (cm)"), _widthBox);
-        Row(L.T("Altura (cm)", "Height (cm)"), _heightBox);
-        Row(L.T("Rotação (°)", "Rotation (°)"), _angleBox);
-        Row(L.T("Opacidade (%)", "Opacity (%)"), _opacityBox);
+        WrapPanel Buttons(Panel into, params Button[] buttons)
+        {
+            var panel = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            foreach (var button in buttons) panel.Children.Add(button);
+            into.Children.Add(panel);
+            return panel;
+        }
 
-        var keep = Ui.Button(L.T("Manter proporção", "Keep proportions"), () => { _keepShape = !_keepShape; DrawAdjustPanel(); }, _keepShape);
-        keep.Margin = new Thickness(0, 6, 0, 0);
-        _adjustBody.Children.Add(keep);
+        Buttons(_objectExtras, Ui.Button(L.T("Desselecionar (Esc)", "Deselect (Esc)"), Deselect),
+            Ui.Button(L.T("Aplicar manualmente", "Apply by hand"), () => SetTool(Tool.Cut), false,
+                L.T("Escolha com pincel ou área o que fica da estampa (C)", "Choose with a brush or a rectangle what stays (C)")));
+        _objectExtras.Children.Add(Ui.Label(L.T("Outro lado do carro", "Other side of the car")));
+        Buttons(_objectExtras,
+            Ui.Button(L.T("Copiar", "Copy"), () => CopyAcross(false), false, L.T("Texto e logo continuam legíveis", "Text and logos stay readable")),
+            Ui.Button(L.T("Copiar invertido", "Copy reversed"), () => CopyAcross(true), false, L.T("Espelho de verdade: chamas e faixas apontam para o mesmo lado", "A true mirror: flames and stripes point the same way")));
+        Row(_objectExtras, L.T("Largura (cm)", "Width (cm)"), _widthBox);
+        Row(_objectExtras, L.T("Altura (cm)", "Height (cm)"), _heightBox);
+        Row(_objectExtras, L.T("Rotação (°)", "Rotation (°)"), _angleBox);
+        Buttons(_objectExtras, Ui.Button(L.T("Manter proporção", "Keep proportions"), () => { _keepShape = !_keepShape; DrawAdjustPanel(); }, _keepShape));
+        Row(_objectExtras, L.T("Passo (mm)", "Step (mm)"), _stepBox);
+        Buttons(_objectExtras, Ui.Button("◀", () => Nudge(-1, 0)), Ui.Button("▲", () => Nudge(0, 1)),
+            Ui.Button("▼", () => Nudge(0, -1)), Ui.Button("▶", () => Nudge(1, 0)));
+        Buttons(_objectExtras,
+            Ui.Button(L.T("Usar cor atual", "Use current colour"), () => Edit(d => d with { Color = Argb(_color) }, true)),
+            Ui.Button(L.T("Mostrar/ocultar", "Show/hide"), () => Edit(d => d with { Visible = !d.Visible }, true)),
+            Ui.Button(L.T("Duplicar", "Duplicate"), DuplicateSelected, false, "Ctrl+D"),
+            Ui.Button(L.T("Apagar", "Delete"), DeleteSelected, false, "Delete"));
+        _adjustBody.Children.Add(_objectExtras);
 
-        Row(L.T("Passo (mm)", "Step (mm)"), _stepBox);
-        var moves = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-        moves.Children.Add(Ui.Button("◀", () => Nudge(-1, 0)));
-        moves.Children.Add(Ui.Button("▲", () => Nudge(0, 1)));
-        moves.Children.Add(Ui.Button("▼", () => Nudge(0, -1)));
-        moves.Children.Add(Ui.Button("▶", () => Nudge(1, 0)));
-        _adjustBody.Children.Add(moves);
-        _onlySelected.Add(moves);
-
-        var actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-        actions.Children.Add(Ui.Button(L.T("Espelhar", "Flip"), () => Edit(d => d with { Flip = !d.Flip }, true), false,
-            L.T("Vira a imagem na horizontal", "Flips the image horizontally")));
-        actions.Children.Add(Ui.Button(L.T("Usar cor atual", "Use current colour"), () => Edit(d => d with { Color = Argb(_color) }, true)));
-        actions.Children.Add(Ui.Button(L.T("Mostrar/ocultar", "Show/hide"), () => Edit(d => d with { Visible = !d.Visible }, true)));
-        actions.Children.Add(Ui.Button(L.T("Recortar com pincel", "Cut out with brush"), () => SetTool(Tool.Cut), false, "C"));
-        actions.Children.Add(Ui.Button(L.T("Duplicar", "Duplicate"), DuplicateSelected, false, "Ctrl+D"));
-        actions.Children.Add(Ui.Button(L.T("Apagar", "Delete"), DeleteSelected, false, "Delete"));
-        _adjustBody.Children.Add(actions);
-        _onlySelected.Add(actions);
+        _paintExtras.Children.Add(Ui.Label(L.T("Opacidade da camada", "Layer opacity")));
+        _paintOpacity = Ui.Slider(0, 1, 1, v => { if (_paintLayer != null) _layerOpacity.Value = v; });
+        _paintExtras.Children.Add(_paintOpacity);
+        Buttons(_paintExtras, Ui.Button(L.T("Desselecionar (Esc)", "Deselect (Esc)"), Deselect),
+            Ui.Button(L.T("Ocultar camada", "Hide layer"), () =>
+            {
+                if (_paintLayer is not { } layer) return;
+                layer.Visible = false;
+                _session.Recompose(layer);
+                _session.Unsaved = _changedSinceAutosave = _redraw = true;
+                Deselect();
+            }),
+            Ui.Button(L.T("Apagar camada", "Delete layer"), () =>
+            {
+                if (_paintLayer == null) return;
+                Change(s => s.RemoveActive(L.T("Apagar camada", "Delete layer")));
+                Deselect();
+            }));
+        _adjustBody.Children.Add(_paintExtras);
         FillAdjust();
     }
 
@@ -406,10 +483,16 @@ public partial class CarView
         var decal = Adjusting ? SelectedDecal : null;
         var pending = decal == null && IsStamp(_tool);
         foreach (var element in _onlySelected) element.Visibility = decal != null ? Visibility.Visible : Visibility.Collapsed;
+        _objectExtras.Visibility = decal != null ? Visibility.Visible : Visibility.Collapsed;
+        _stampBody.Visibility = decal != null || pending ? Visibility.Visible : Visibility.Collapsed;
+        var paint = decal == null && !pending && _paintLayer != null && _session.Layers.Contains(_paintLayer);
+        _paintExtras.Visibility = paint ? Visibility.Visible : Visibility.Collapsed;
+        if (paint && _paintOpacity != null && _paintOpacity.Value != _paintLayer!.Opacity) _paintOpacity.Value = _paintLayer.Opacity;
         foreach (var box in new[] { _widthBox, _heightBox, _angleBox, _opacityBox }) box.IsEnabled = decal != null || pending;
         _adjustTitle.Text = decal != null ? L.T("Objeto selecionado", "Selected object")
             : pending ? L.T("Antes de aplicar: ", "Before applying: ") + ToolName(_tool)
-            : L.T("Escolha a ferramenta Ajustar (T) e clique num objeto do carro.", "Pick the Adjust tool (T) and click an object on the car.");
+            : paint ? L.T("Pintura da camada “", "Paint of layer “") + _paintLayer!.Name + "”"
+            : L.T("Com o Ponteiro (T), clique em algo pintado ou numa estampa.", "With the Pointer (T), click paint or a stamp.");
         Show(_stepBox, N(_step));
         if (decal != null)
         {

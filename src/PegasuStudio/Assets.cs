@@ -322,7 +322,7 @@ public static class AssetLibrary
 {
     private static readonly Dictionary<string, Picture> Loaded = new(StringComparer.OrdinalIgnoreCase);
     private const string Imported = "~/";
-    public const string Standard = "Padrão";
+    public const string Standard = "Estampas padrão", Shapes = "Formas", Kept = "Guardadas";
 
     public static string Folder => Path.Combine(AppContext.BaseDirectory, "decals");
     public static string Temporary => Path.Combine(AppContext.BaseDirectory, "temp", "workspace");
@@ -337,8 +337,9 @@ public static class AssetLibrary
             var old = Path.Combine(AppContext.BaseDirectory, "library");
             if (Directory.Exists(old) && !Directory.Exists(Folder)) Directory.Move(old, Folder);
             foreach (var name in new[] { "decals", "brushes", "fonts" }) Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, name));
+            Upgrade();
             Directory.CreateDirectory(Path.Combine(Folder, Standard));
-            RemoveTrialStamps();
+            Directory.CreateDirectory(Path.Combine(Folder, Shapes));
             Unpack();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { App.Log(e); }
@@ -366,9 +367,24 @@ public static class AssetLibrary
         "35AA833C3192C88A20D0F1B01B4625A7AEF9399052C533A371497DE6F87C7108", "A613BF0A906E211373CFF00543C2899C3F920EBBFD0423DBF112E5BE0DB14488",
     };
 
-    private static void RemoveTrialStamps()
+    // Folders of 0.6.1 and 0.6.2 get their new names.
+    private static void Upgrade()
     {
-        var standard = Path.Combine(Folder, Standard);
+        var older = Path.Combine(Folder, "Padrão");
+        if (Directory.Exists(older))
+        {
+            RemoveTrialStamps(older);
+            var standard = Path.Combine(Folder, Standard);
+            if (!Directory.EnumerateFileSystemEntries(older).Any()) Directory.Delete(older);
+            else if (!Directory.Exists(standard)) Directory.Move(older, standard);
+        }
+        var mine = Path.Combine(Folder, "Minhas imagens");
+        var kept = Path.Combine(Folder, Kept);
+        if (Directory.Exists(mine) && !Directory.Exists(kept)) Directory.Move(mine, kept);
+    }
+
+    private static void RemoveTrialStamps(string standard)
+    {
         foreach (var file in Directory.GetFiles(standard, "*.png", SearchOption.AllDirectories))
             if (Trial.Contains(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)))))
                 File.Delete(file);
@@ -383,7 +399,7 @@ public static class AssetLibrary
         foreach (var resource in program.GetManifestResourceNames())
         {
             if (!resource.StartsWith("stamp.", StringComparison.Ordinal)) continue;
-            var relative = resource["stamp.".Length..].Replace('\\', '/').Replace("Numeros/", "Números/");
+            var relative = resource["stamp.".Length..].Replace('\\', '/');
             var target = Path.Combine(Folder, Standard, relative.Replace('/', Path.DirectorySeparatorChar));
             if (File.Exists(target)) continue;
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
@@ -420,7 +436,7 @@ public static class AssetLibrary
     /// Copies files, and everything inside folders. Temporary ones go to the workspace; the others stay:
     /// a folder under its own name, loose files into the folder "into".
     /// </summary>
-    public static (int Added, int Ignored) Import(IEnumerable<string> paths, bool temporary, string into = "Minhas imagens")
+    public static (int Added, int Ignored) Import(IEnumerable<string> paths, bool temporary, string into = Kept)
     {
         var added = 0;
         var ignored = 0;

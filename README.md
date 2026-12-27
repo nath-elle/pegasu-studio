@@ -2,6 +2,12 @@
 
 Editor de skins para Assetto Corsa (Windows). / Assetto Corsa skin editor (Windows).
 
+## Versão 0.6.3
+- Ponteiro seleciona estampas e pintura; janela Ajustes única; Esc ou segundo clique desselecionam
+- Texto com as fontes do Windows e da pasta `fonts`
+- Espelhar (os dois lados) e Não atravessar
+- Pastas: Minhas imagens (temporária), Formas e Estampas padrão
+
 ## Versão 0.6.2
 - As estampas de teste saíram; `decals/Padrão` fica para as oficiais
 
