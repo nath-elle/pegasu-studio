@@ -1,0 +1,132 @@
+using System;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+
+namespace PegasuStudio;
+
+/// <summary>Settings of the stamp, inside the Stamp panel: for the selected object, or the next one.</summary>
+public partial class CarView
+{
+    private bool _flip;
+    private int _tint;                       // 0 original colours, 1 multiplied, 2 flat colour
+    private readonly StackPanel _stampBody = new();
+    private Slider _stampSize = null!, _stampStretch = null!, _stampOpacity = null!, _stampAngle = null!;
+    private readonly TextBlock _stampSizeText = new(), _stampStretchText = new(), _stampOpacityText = new(), _stampAngleText = new();
+    private readonly WrapPanel _stampToggles = new();
+    private bool _fillingStamp;
+
+    private void SetupStamp()
+    {
+        Slider Make(double min, double max, Action<double> apply) => Ui.Slider(min, max, min, v =>
+        {
+            if (_fillingStamp) return;
+            apply(v);
+            FillStamp();
+            _redraw = true;
+        });
+
+        _stampSize = Make(0, 1, t =>
+        {
+            var height = 0.01 * Math.Pow(300, t);
+            if (Adjusting) Edit(d => d with { Height = (float)height, Width = (float)(d.Width * height / d.Height) }, false);
+            else SetSize(height);
+        });
+        _stampStretch = Make(-1, 1, t =>
+        {
+            var stretch = Math.Pow(10, t);
+            if (Adjusting) Edit(d => d with { Width = (float)(d.Height * RatioOf(d) * stretch) }, false);
+            else _aspect = (float)stretch;
+        });
+        _stampOpacity = Make(0.02, 1, v =>
+        {
+            if (Adjusting) Edit(d => d with { Opacity = (float)v }, false);
+            else SetOpacity(v);
+        });
+        _stampAngle = Make(-180, 180, v =>
+        {
+            var radians = (float)(Math.Round(v) * Math.PI / 180);
+            if (Adjusting) Edit(d => d with { Angle = radians }, false);
+            else _angle = radians;
+        });
+
+        void Row(TextBlock label, Slider slider, Action? reset)
+        {
+            label.FontSize = 11;
+            label.Foreground = Ui.Brush("#B9CDE4");
+            var row = new DockPanel();
+            if (reset != null)
+            {
+                var back = Ui.Button("↺", () => { reset(); FillStamp(); _redraw = true; }, false, L.T("Voltar ao normal", "Reset"));
+                back.Padding = new Thickness(5, 0, 5, 1);
+                back.Margin = new Thickness(4, 0, 0, 0);
+                DockPanel.SetDock(back, Dock.Right);
+                row.Children.Add(back);
+            }
+            row.Children.Add(slider);
+            _stampBody.Children.Add(label);
+            _stampBody.Children.Add(row);
+        }
+        Row(_stampSizeText, _stampSize, null);
+        Row(_stampStretchText, _stampStretch, () => { if (Adjusting) Edit(d => d with { Width = (float)(d.Height * RatioOf(d)) }, true); else _aspect = 1; });
+        Row(_stampOpacityText, _stampOpacity, null);
+        Row(_stampAngleText, _stampAngle, () => { if (Adjusting) Edit(d => d with { Angle = 0 }, true); else _angle = 0; });
+        _stampToggles.Margin = new Thickness(0, 6, 0, 0);
+        _stampBody.Children.Add(_stampToggles);
+    }
+
+    private double RatioOf(Decal decal) => decal.Shape == Tool.Image && decal.Asset != null && AssetLibrary.Get(decal.Asset) is { } picture
+        ? picture.Aspect : decal.Shape == Tool.Rectangle ? 1.6 : 1;
+
+    private void FillStamp()
+    {
+        if (_stampSize == null) return;
+        var decal = Adjusting ? SelectedDecal : null;
+        double height = decal?.Height ?? _size;
+        double stretch = decal != null ? decal.Width / (decal.Height * RatioOf(decal)) : _aspect;
+        double opacity = decal?.Opacity ?? _opacity;
+        double degrees = (decal?.Angle ?? _angle) * 180 / Math.PI;
+        degrees = Math.IEEERemainder(degrees, 360);
+
+        _fillingStamp = true;
+        _stampSize.Value = Math.Clamp(Math.Log(height / 0.01) / Math.Log(300), 0, 1);
+        _stampStretch.Value = Math.Clamp(Math.Log10(Math.Max(0.01, stretch)), -1, 1);
+        _stampOpacity.Value = opacity;
+        _stampAngle.Value = degrees;
+        _fillingStamp = false;
+
+        _stampSizeText.Text = L.T($"Tamanho: {height * 100:0.0} cm", $"Size: {height * 100:0.0} cm");
+        _stampStretchText.Text = L.T($"Esticar: {stretch * 100:0}%", $"Stretch: {stretch * 100:0}%");
+        _stampOpacityText.Text = L.T($"Opacidade: {opacity * 100:0}%", $"Opacity: {opacity * 100:0}%");
+        _stampAngleText.Text = L.T($"Ângulo: {degrees:0}°", $"Angle: {degrees:0}°");
+        FillToggles(decal);
+    }
+
+    private void FillToggles(Decal? decal)
+    {
+        _stampToggles.Children.Clear();
+        var flip = decal?.Flip ?? _flip;
+        var tint = decal?.Tint ?? _tint;
+        _stampToggles.Children.Add(Ui.Button(L.T("Virar", "Flip"), () =>
+        {
+            if (Adjusting) Edit(d => d with { Flip = !d.Flip }, true);
+            else _flip = !_flip;
+            FillStamp();
+        }, flip, L.T("Espelha a imagem na horizontal", "Mirrors the image horizontally")));
+        _stampToggles.Children.Add(Ui.Button(L.T("Reto", "Level"), () => { _straight = !_straight; DrawOptions(); FillStamp(); }, _straight,
+            L.T("Alinhada com o horizonte e o carro", "Level with the horizon and the car")));
+
+        void Tint(int mode, string text, string tip) => _stampToggles.Children.Add(Ui.Button(text, () =>
+        {
+            if (Adjusting) Edit(d => d with { Tint = mode, Color = Argb(_color) }, true);
+            else _tint = mode;
+            FillStamp();
+            _redraw = true;
+        }, tint == mode, tip));
+        Tint(0, L.T("Original", "Original"), L.T("Cores da própria imagem", "The picture's own colours"));
+        Tint(1, L.T("Tingir", "Tint"), L.T("Multiplica a imagem pela cor atual: o branco vira a cor, o preto continua preto",
+            "Multiplies by the current colour: white takes it, black stays black"));
+        Tint(2, L.T("Chapada", "Solid"), L.T("Pinta toda a imagem com a cor atual, mantendo o formato",
+            "Paints the whole picture with the current colour, keeping its shape"));
+    }
+}

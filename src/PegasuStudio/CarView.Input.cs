@@ -297,7 +297,9 @@ public partial class CarView
                 Stamp = StampAt(hit),
                 Color = _tool == Tool.Eraser || IsMaskTool(_tool) ? Vector3.One : new Vector3(_color.R, _color.G, _color.B) / 255,
                 Picture = _tool == Tool.Image ? _picture : null,
-                Opacity = (float)_opacity
+                Opacity = (float)_opacity,
+                Flip = _flip,
+                Tint = _tint
             };
         }
         else if (!_preview.Active) return;

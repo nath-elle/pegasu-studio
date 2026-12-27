@@ -313,25 +313,49 @@ public static class ImageFiles
     }
 }
 
-/// <summary>The inventory: images imported once and kept next to the program.</summary>
+/// <summary>
+/// Stamps come from two places: the "decals" folder next to the program, which stays, and imported
+/// images, kept only until the program closes. Ids of imported ones start with "~/".
+/// </summary>
 public static class AssetLibrary
 {
     private static readonly Dictionary<string, Picture> Loaded = new(StringComparer.OrdinalIgnoreCase);
+    private const string Imported = "~/";
 
-    public static string Folder => Path.Combine(AppContext.BaseDirectory, "library");
+    public static string Folder => Path.Combine(AppContext.BaseDirectory, "decals");
+    private static string Temporary => Path.Combine(AppContext.BaseDirectory, "temp-imports");
 
-    /// <summary>Path inside the library, with forward slashes.</summary>
-    public static List<string> List()
+    public static bool IsImported(string id) => id.StartsWith(Imported, StringComparison.Ordinal);
+
+    /// <summary>Creates the standard folders, keeps what older versions had and forgets old imports.</summary>
+    public static void Start()
     {
-        if (!Directory.Exists(Folder)) return new List<string>();
-        return Directory.EnumerateFiles(Folder, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true })
-            .Where(ImageFiles.Supported)
-            .Select(p => Path.GetRelativePath(Folder, p).Replace('\\', '/'))
-            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        try
+        {
+            var old = Path.Combine(AppContext.BaseDirectory, "library");
+            if (Directory.Exists(old) && !Directory.Exists(Folder)) Directory.Move(old, Folder);
+            foreach (var name in new[] { "decals", "brushes", "fonts" }) Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, name));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { App.Log(e); }
+        ForgetImports();
     }
 
-    public static string PathOf(string id) => Path.Combine(Folder, id.Replace('/', Path.DirectorySeparatorChar));
+    public static void ForgetImports()
+    {
+        try { if (Directory.Exists(Temporary)) Directory.Delete(Temporary, true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { App.Log(e); }
+    }
+
+    private static IEnumerable<string> Under(string root) => !Directory.Exists(root) ? Array.Empty<string>()
+        : Directory.EnumerateFiles(root, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true })
+            .Where(ImageFiles.Supported)
+            .Select(p => Path.GetRelativePath(root, p).Replace('\\', '/'))
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase);
+
+    public static List<string> List() => Under(Folder).Concat(Under(Temporary).Select(p => Imported + p)).ToList();
+
+    public static string PathOf(string id) => Path.Combine(IsImported(id) ? Temporary : Folder,
+        (IsImported(id) ? id[Imported.Length..] : id).Replace('/', Path.DirectorySeparatorChar));
 
     /// <summary>Copies files, and everything inside folders, into the library.</summary>
     public static (int Added, int Ignored) Import(IEnumerable<string> paths)
@@ -351,7 +375,7 @@ public static class AssetLibrary
                 try
                 {
                     var relative = folder ? Path.Combine(root.TrimEnd(':', '\\'), Path.GetRelativePath(path, file)) : Path.GetFileName(file);
-                    if (Store(relative, File.ReadAllBytes(file)).New) added++;
+                    if (Store(Temporary, relative, File.ReadAllBytes(file)).New) added++;
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { ignored++; }
             }
@@ -360,9 +384,9 @@ public static class AssetLibrary
     }
 
     // Saves under the wanted name, or a numbered one when another picture already has it.
-    private static (string Id, bool New) Store(string relative, byte[] data)
+    private static (string Id, bool New) Store(string root, string relative, byte[] data)
     {
-        var target = Path.Combine(Folder, relative);
+        var target = Path.Combine(root, relative);
         var directory = Path.GetDirectoryName(target)!;
         var name = Path.GetFileNameWithoutExtension(target);
         var extension = Path.GetExtension(target);
@@ -381,16 +405,20 @@ public static class AssetLibrary
             Directory.CreateDirectory(directory);
             File.WriteAllBytes(target, data);
         }
-        return (Path.GetRelativePath(Folder, target).Replace('\\', '/'), isNew);
+        return ((root == Temporary ? Imported : "") + Path.GetRelativePath(root, target).Replace('\\', '/'), isNew);
     }
 
-    /// <summary>Puts an image that came inside a project into the library and returns its name there.</summary>
+    /// <summary>Makes an image that came inside a project available and returns its name.</summary>
     public static string Adopt(string id, byte[] data)
     {
-        // The name comes from a file someone may have shared: never let it leave the library folder.
-        var parts = id.Split('/', '\\').Where(p => p.Length > 0 && p != "." && p != ".." && p.IndexOfAny(Path.GetInvalidFileNameChars()) < 0).ToArray();
+        // The name comes from a file someone may have shared: never let it leave the two folders.
+        var parts = id.Split('/', '\\').Where(p => p.Length > 0 && p != "~" && p != "." && p != ".."
+            && p.IndexOfAny(Path.GetInvalidFileNameChars()) < 0).ToArray();
         if (parts.Length == 0 || !ImageFiles.Supported(parts[^1])) throw new InvalidDataException(id);
-        return Store(Path.Combine(parts), data).Id;
+        var relative = Path.Combine(parts);
+        var own = Path.Combine(Folder, relative);
+        if (File.Exists(own) && File.ReadAllBytes(own).AsSpan().SequenceEqual(data)) return relative.Replace('\\', '/');
+        return Store(Temporary, relative, data).Id;
     }
 
     public static Picture? Get(string id)

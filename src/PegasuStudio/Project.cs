@@ -169,7 +169,7 @@ public sealed class ProjectFile
     public sealed record LayerInfo(string Name, bool Visible, double Opacity, Tool Icon, uint Color, List<string> Textures,
         List<DecalInfo>? Objects = null, List<string>? Top = null);
     public sealed record DecalInfo(string Name, bool Visible, float Opacity, Tool Shape, string? Asset, uint Color,
-        float[] Center, float[] Normal, float[] Up, float Angle, float Width, float Height, bool Flip, List<int>? Parts, int MaskWidth = 0, int MaskHeight = 0);
+        float[] Center, float[] Normal, float[] Up, float Angle, float Width, float Height, bool Flip, List<int>? Parts, int MaskWidth = 0, int MaskHeight = 0, int Tint = 0);
 
     private static float[] Numbers(Vector3 v) => new[] { v.X, v.Y, v.Z };
     private static Vector3 Vector(float[] v) => new(v[0], v[1], v[2]);
@@ -184,7 +184,7 @@ public sealed class ProjectFile
             session.Layers.Select(l => new LayerInfo(l.Name, l.Visible, l.Opacity, l.Icon, l.Color, l.Data.Keys.ToList(),
                 l.Objects.Select(o => new DecalInfo(o.Name, o.Visible, o.Opacity, o.Shape, o.Asset, o.Color, Numbers(o.Center),
                     Numbers(o.Normal), Numbers(o.Up), o.Angle, o.Width, o.Height, o.Flip, o.Parts?.ToList(),
-                    o.Mask?.Width ?? 0, o.Mask?.Height ?? 0)).ToList(), l.Top.Keys.ToList())).ToList());
+                    o.Mask?.Width ?? 0, o.Mask?.Height ?? 0, o.Tint)).ToList(), l.Top.Keys.ToList())).ToList());
         var temporary = path + ".tmp";
         using (var zip = new ZipArchive(File.Create(temporary), ZipArchiveMode.Create))
         {
@@ -296,7 +296,7 @@ public sealed class ProjectFile
                     // Never an arbitrary path: only what was unpacked above or is already in the inventory.
                     Asset = o.Asset == null ? null : names.GetValueOrDefault(o.Asset),
                     Center = Vector(o.Center), Normal = Vector(o.Normal), Up = Vector(o.Up), Angle = o.Angle,
-                    Width = o.Width, Height = o.Height, Flip = o.Flip, Parts = o.Parts
+                    Width = o.Width, Height = o.Height, Flip = o.Flip, Tint = o.Tint, Parts = o.Parts
                 });
             }
             session.Layers.Add(layer);

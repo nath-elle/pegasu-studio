@@ -11,6 +11,8 @@ public partial class App : System.Windows.Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        AssetLibrary.Start();
+        Exit += (_, _) => AssetLibrary.ForgetImports();
         if (e.Args.Length == 2 && e.Args[0] == "--selftest")
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;

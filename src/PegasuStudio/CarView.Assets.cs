@@ -21,6 +21,8 @@ public partial class CarView
     private string? _asset;                  // highlighted image of the inventory
     private static readonly SemaphoreSlim Thumbnails = new(2);
 
+    private bool _settingsTab, _tall;
+
     private void DrawAssetsPanel()
     {
         _assetsBody.Children.Clear();
@@ -28,32 +30,43 @@ public partial class CarView
         var bar = new WrapPanel();
         void Add(string path, Action run, bool selected, string tip)
         {
-            var button = Ui.Button(Ui.Shape(path, Ui.Brush("#EAF4FF"), 16), run, selected, tip);
-            button.Padding = new Thickness(5);
-            button.Margin = new Thickness(0, 0, 3, 3);
+            var button = Ui.Button(Ui.Shape(path, Ui.Brush("#EAF4FF"), 15), run, selected, tip);
+            button.Padding = new Thickness(4);
+            button.Margin = new Thickness(0, 0, 2, 3);
             bar.Children.Add(button);
         }
-        Add("M3,4 L21,4 L21,20 L3,20 Z M5,17 L10,11 L14,15 L16,13 L19,17", () => { _shapesTab = false; DrawAssetsPanel(); }, !_shapesTab,
+        void Show(bool shapes, bool settings)
+        {
+            (_shapesTab, _settingsTab) = (shapes, settings);
+            DrawAssetsPanel();
+        }
+        var settingsOnly = _settingsTab && !_tall;
+        Add("M3,4 L21,4 L21,20 L3,20 Z M5,17 L10,11 L14,15 L16,13 L19,17", () => Show(false, false), !_shapesTab && !settingsOnly,
             L.T("Imagens", "Images"));
-        Add("M3,11 L11,11 L11,19 L3,19 Z M17,3 L22,12 L12,12 Z M17,14 a4,4 0 1 0 0.1,0", () => { _shapesTab = true; DrawAssetsPanel(); }, _shapesTab,
+        Add("M3,11 L11,11 L11,19 L3,19 Z M17,3 L22,12 L12,12 Z M17,14 a4,4 0 1 0 0.1,0", () => Show(true, false), _shapesTab && !settingsOnly,
             L.T("Formas", "Shapes"));
-        if (!_shapesTab)
+        if (!_tall)
+            Add("M3,6 L21,6 M3,12 L21,12 M3,18 L21,18 M8,3 L8,9 M16,9 L16,15 M10,15 L10,21", () => Show(false, true), settingsOnly,
+                L.T("Tamanho, ângulo, opacidade e cor da estampa", "Size, angle, opacity and colour of the stamp"));
+        if (!_shapesTab && !settingsOnly)
         {
             Add("M3,6 L15,6 L15,20 L3,20 Z M5,17 L8,13 L10,15 L11,14 L13,17 M19,2 L19,12 M14,7 L24,7", PickImages, false,
-                L.T("Importar imagens", "Import images"));
+                L.T("Importar imagens (até fechar o programa)", "Import images (until the program closes)"));
             Add("M2,5 L9,5 L11,8 L22,8 L22,19 L2,19 Z M12,10 L12,17 M8.5,13.5 L15.5,13.5", PickFolder, false,
-                L.T("Importar uma pasta", "Import a folder"));
+                L.T("Importar uma pasta (até fechar o programa)", "Import a folder (until the program closes)"));
+            Add("M2,19 L5,9 L22,9 L19,19 L2,19 L2,5 L9,5 L11,7 L19,7 L19,9", OpenDecalsFolder, false,
+                L.T("Abrir a pasta decals: o que estiver nela fica sempre na lista", "Open the decals folder: what is in it always shows up"));
             Add("M12,15 L12,3 M7,8 L12,3 L17,8 M4,14 L4,21 L20,21 L20,14", ExportAsset, false,
                 L.T("Exportar: salva uma cópia da imagem escolhida", "Export a copy of the chosen image"));
             Add("M4,6 L20,6 M9,6 L9,3 L15,3 L15,6 M6,6 L7,21 L17,21 L18,6 M10,10 L10,17 M14,10 L14,17", RemoveAsset, false,
-                L.T("Remover da lista (o original não é apagado)", "Remove from the list (your original stays)"));
+                L.T("Remover a imagem escolhida", "Remove the chosen image"));
         }
         top.Children.Add(bar);
-        if (!_shapesTab && Folders() is { Count: > 0 } folders)
+        if (!_shapesTab && !settingsOnly && Folders() is { Count: > 0 } folders)
         {
             if (_folderShown != null && !folders.Contains(_folderShown)) _folderShown = null;
-            var menu = Ui.Menu((_folderShown ?? L.T("Todas as pastas", "All folders")) + "  ▾", () => folders.Prepend(null!).Select(f =>
-                (f ?? L.T("Todas as pastas", "All folders"), f == _folderShown, (Action)(() => { _folderShown = f; DrawAssetsPanel(); }))));
+            var menu = Ui.Menu(FolderName(_folderShown) + "  ▾", () => folders.Prepend(null!).Select(f =>
+                (FolderName(f), f == _folderShown, (Action)(() => { _folderShown = f; DrawAssetsPanel(); }))));
             menu.Margin = new Thickness(0, 0, 0, 4);
             menu.HorizontalAlignment = HorizontalAlignment.Stretch;
             top.Children.Add(menu);
@@ -61,15 +74,34 @@ public partial class CarView
         DockPanel.SetDock(top, Dock.Top);
         _assetsBody.Children.Add(top);
 
+        // In a tall panel the settings stay under the pictures; in a short one they have their own tab.
+        Detach(_stampBody);
+        if (_tall)
+        {
+            DockPanel.SetDock(_stampBody, Dock.Bottom);
+            _assetsBody.Children.Add(_stampBody);
+        }
         Detach(_assetGrid);
         var scroll = new ScrollViewer
         {
-            Content = _assetGrid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = settingsOnly ? _stampBody : _assetGrid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false
         };
         _assetsBody.Children.Add(scroll);
+        FillStamp();
+        if (settingsOnly) return;
         if (_shapesTab) FillShapes();
         else FillImages();
+    }
+
+    private static string FolderName(string? folder) => folder == null ? L.T("Todas as pastas", "All folders")
+        : folder == "~" ? L.T("Importadas", "Imported")
+        : folder.StartsWith("~/", StringComparison.Ordinal) ? L.T("Importadas: ", "Imported: ") + folder[2..] : folder;
+
+    private void OpenDecalsFolder()
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(AssetLibrary.Folder) { UseShellExecute = true }); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { MessageBox.Show(e.Message, "PEGASU Studio"); }
     }
 
     private static string FolderOf(string id) => id.Contains('/') ? id[..id.LastIndexOf('/')] : "";
@@ -115,7 +147,7 @@ public partial class CarView
             var tile = new StackPanel();
             tile.Children.Add(new Border { Child = picture, Background = Ui.Brush("#0E131B"), CornerRadius = new CornerRadius(5), Padding = new Thickness(2) });
             tile.Children.Add(name);
-            var button = Ui.Button(tile, () => UseAsset(id), id == _asset, id);
+            var button = Ui.Button(tile, () => UseAsset(id), id == _asset, AssetLibrary.IsImported(id) ? id[2..] : id);
             button.Padding = new Thickness(2);
             button.Margin = new Thickness(0, 0, 3, 3);
             button.Tag = id;
@@ -203,7 +235,7 @@ public partial class CarView
     private void RemoveAsset()
     {
         if (_asset == null) { Ui.Inform(L.T("Escolha uma imagem primeiro.", "Choose an image first.")); return; }
-        if (!Ui.Unattended && MessageBox.Show(L.T($"Tirar {_asset} da lista?", $"Remove {_asset} from the list?"),
+        if (!Ui.Unattended && MessageBox.Show(L.T($"Apagar {_asset}? Se for da pasta decals, o arquivo é excluído.", $"Delete {_asset}? A file in the decals folder is erased."),
                 "PEGASU Studio", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         try { AssetLibrary.Remove(_asset); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { MessageBox.Show(e.Message, "PEGASU Studio"); }
@@ -213,6 +245,14 @@ public partial class CarView
 
     private void SetupDrop()
     {
+        _assetsBody.SizeChanged += (_, e) =>
+        {
+            var tall = e.NewSize.Height >= 430;
+            if (tall == _tall) return;
+            _tall = tall;
+            // Later: the panel must not be rebuilt while it is being measured.
+            Dispatcher.BeginInvoke(DrawAssetsPanel);
+        };
         _assetsBody.AllowDrop = true;
         _assetsBody.Background = Brushes.Transparent;
         _assetsBody.DragOver += (_, e) =>

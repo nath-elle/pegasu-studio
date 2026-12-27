@@ -196,12 +196,12 @@ public partial class CarView
         Directory.CreateDirectory(photos);
         using (var file = File.Create(Path.Combine(photos, "photo.png"))) photo.Save(file);
         AssetLibrary.Import(new[] { photos });
-        var thumbnail = await Task.Run(() => AssetLibrary.Thumbnail("photos/photo.png", 72));
-        var loaded = await Task.Run(() => AssetLibrary.Get("photos/photo.png"));
+        var thumbnail = await Task.Run(() => AssetLibrary.Thumbnail("~/photos/photo.png", 72));
+        var loaded = await Task.Run(() => AssetLibrary.Get("~/photos/photo.png"));
         check(thumbnail != null && loaded != null && loaded.Levels.Count > 10, "large picture loaded");
 
         DrawAssetsPanel();
-        UseAsset("pictures/inner/sticker.png");
+        UseAsset("~/pictures/inner/sticker.png");
         check(_tool == Tool.Image && _picture != null, "image chosen from the inventory");
         SetSize(0.4);
         var at = centre + new System.Windows.Vector(40, -10);
@@ -239,6 +239,17 @@ public partial class CarView
         check(_session.HistoryLabels.Count() == _session.Position && SelectedDecal != null, "object dragged");
         Undo();
         check(Yellow(Seen(left)), "drag undone");
+        // Tinted and flat colour.
+        SetColor(Color.FromRgb(0, 0, 255), false);
+        Edit(d => d with { Tint = 2, Color = 0xFF0000FF }, true);
+        check(Seen(left).B > 200 && Seen(left).R < 60, $"image painted with a colour ({Seen(left)})");
+        Undo();
+        check(Yellow(Seen(left)), "colour undone");
+
+        // The colour wheel shows a chosen colour and gives it back.
+        _wheel.Show(Color.FromRgb(200, 60, 120));
+        check(ColorWheel.FromHsv(_wheel.Hue, _wheel.Saturation, _wheel.Value) == Color.FromRgb(200, 60, 120), "colour wheel");
+
         // Cut out: only what the brush passes over stays.
         var above = left + new System.Windows.Vector(0, -0.14 * pixels);
         check(Yellow(Seen(above)), "second probe is on the picture");

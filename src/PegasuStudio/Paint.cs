@@ -52,6 +52,7 @@ public sealed record Decal
     public float Width { get; init; }            // metres
     public float Height { get; init; }
     public bool Flip { get; init; }
+    public int Tint { get; init; }               // image colours: 0 own, 1 multiplied by Color, 2 Color only
     public IReadOnlyList<int>? Parts { get; init; } // only these parts of the car
     public ObjectMask? Mask { get; init; }       // which parts of the object show
 
@@ -942,7 +943,8 @@ public sealed class PaintSession
                                 var u = lx / (2 * s.HalfWidth) + 0.5f;
                                 picture.Sample(decal.Flip ? 1 - u : u, 0.5f - ly / (2 * s.HalfHeight), du, dv,
                                     out var sb, out var sg, out var sr, out var sa);
-                                paint = new Vector3(sb, sg, sr);
+                                paint = decal.Tint == 2 ? colour : new Vector3(sb, sg, sr);
+                                if (decal.Tint == 1) paint *= colour / 255f;
                                 alpha *= sa / 255f;
                             }
                             var value = (byte)(alpha * 255 + 0.5f);

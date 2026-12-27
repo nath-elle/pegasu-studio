@@ -39,6 +39,7 @@ public struct BrushPreview
     public Picture? Picture;
     public float Opacity;
     public bool Flip;
+    public int Tint;
     public bool Outline; // only the border, to mark the selected object
 }
 
@@ -57,6 +58,7 @@ cbuffer C : register(b0)
     float4 Right;   // w: half width
     float4 Up;      // w: half height
     float4 Color;
+    float4 Tint;    // rgb and mode
 };
 Texture2D Diffuse : register(t0);
 Texture2D Detail : register(t1);
@@ -103,6 +105,8 @@ float4 PS(V i) : SV_Target
     float u = dot(d, Right.xyz) / max(Right.w, 1e-5) * 0.5 + 0.5;
     if (Color.r > 0.5 && Normal.w > 2.5) u = 1 - u;
     float4 sticker = Sticker.Sample(Edge, float2(u, 0.5 - dot(d, Up.xyz) / max(Up.w, 1e-5) * 0.5));
+    if (Tint.w > 1.5) sticker.rgb = Tint.rgb;
+    else if (Tint.w > 0.5) sticker.rgb *= Tint.rgb;
     // The preview gets the same material darkening as the painted result.
     if (Extra.z < 0.5) sticker.rgb *= Flags.z;
     if (Extra.w > 0.5)
@@ -128,7 +132,7 @@ float4 PS(V i) : SV_Target
     private struct Constants
     {
         public Matrix4x4 ViewProj;
-        public Vector4 Eye, Flags, Extra, Center, Normal, Right, Up, Color;
+        public Vector4 Eye, Flags, Extra, Center, Normal, Right, Up, Color, Tint;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -554,7 +558,8 @@ float4 PS(V i) : SV_Target
             Normal = new Vector4(s.Normal, s.Shape is Tool.Rectangle or Tool.Square ? 1 : s.Shape == Tool.Triangle ? 2 : s.Shape == Tool.Image ? 3 : 0),
             Right = new Vector4(s.Right, s.HalfWidth),
             Up = new Vector4(s.Up, s.HalfHeight),
-            Color = s.Shape == Tool.Image ? new Vector4(preview.Flip ? 1 : 0, 0, 0, preview.Opacity) : new Vector4(preview.Color, 1)
+            Color = s.Shape == Tool.Image ? new Vector4(preview.Flip ? 1 : 0, 0, 0, preview.Opacity) : new Vector4(preview.Color, 1),
+            Tint = new Vector4(preview.Color, preview.Tint)
         };
         ID3D11ShaderResourceView? sticker = null;
         if (show && preview.Picture is { } picture && !_pictures.TryGetValue(picture, out sticker))

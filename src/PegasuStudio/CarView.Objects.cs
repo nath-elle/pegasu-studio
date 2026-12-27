@@ -81,6 +81,8 @@ public partial class CarView
             Shape = _tool,
             Asset = _tool == Tool.Image ? _picture!.Id : null,
             Color = Argb(_color),
+            Flip = _tool == Tool.Image && _flip,
+            Tint = _tool == Tool.Image ? _tint : 0,
             Opacity = (float)_opacity,
             Center = hit.Point,
             Normal = normal,
@@ -243,6 +245,7 @@ public partial class CarView
         Picture = d.Shape == Tool.Image && d.Asset != null ? AssetLibrary.Get(d.Asset) : null,
         Opacity = d.Opacity,
         Flip = d.Flip,
+        Tint = d.Tint,
         Color = new Vector3((d.Color >> 16) & 255, (d.Color >> 8) & 255, d.Color & 255) / 255
     };
 
@@ -385,6 +388,7 @@ public partial class CarView
 
     private void FillAdjust()
     {
+        FillStamp();
         static void Show(TextBox box, string text) => box.Tag = box.Text = text;
         static string N(double v) => v.ToString("0.#", CultureInfo.CurrentCulture);
 

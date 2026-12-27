@@ -21,7 +21,6 @@ public partial class CarView
 
     private readonly Dictionary<string, FloatPanel> _panels = new();
     private readonly ColorWheel _wheel = new();
-    private Slider _shade = null!;
     private readonly Border _swatch = new() { Width = 40, Height = 30, CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 0, 8, 0) };
     private readonly TextBox _hex = new();
     private readonly WrapPanel _recentBox = new();
@@ -42,7 +41,7 @@ public partial class CarView
 
     private void SetupEditor()
     {
-        _shade = Ui.Slider(-1, 1, 0, _ => FromWheel());
+        SetupStamp();
         _layerOpacity = Ui.Slider(0, 1, 1, value =>
         {
             if (_filling) return;
@@ -465,9 +464,7 @@ public partial class CarView
     {
         _colorBody.Children.Clear();
         _colorControls.Children.Clear();
-        _colorControls.Children.Add(Ui.Label(L.T("Preto  ←  cor  →  branco", "Black  ←  colour  →  white")));
-        _colorControls.Children.Add(Fresh(_shade));
-        var row = new DockPanel { Margin = new Thickness(0, 8, 0, 8) };
+        var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
         DockPanel.SetDock(_swatch, Dock.Left);
         row.Children.Add(Fresh(_swatch));
         row.Children.Add(Fresh(_hex));
@@ -515,31 +512,26 @@ public partial class CarView
     private void DrawRecent()
     {
         _recentBox.Children.Clear();
-        var basics = new[] { Colors.White, Colors.Black, Color.FromRgb(230, 25, 25), Color.FromRgb(255, 140, 0),
-            Color.FromRgb(255, 215, 0), Color.FromRgb(30, 180, 75), Color.FromRgb(30, 110, 230), Color.FromRgb(140, 60, 200) };
-        foreach (var color in _recent.Concat(basics).Distinct().Take(16))
+        var colours = "FFFFFF CCCCCC 999999 FF0000 FF8000 FFFF00 80FF00 00FF00 00FF80 00FFFF 0080FF 0000FF 8000FF FF00FF FF0080 000000 333333 666666 802020 804020 806020 206020 206060 203060"
+            .Split(' ').Select(h => (Color)ColorConverter.ConvertFromString("#" + h));
+        foreach (var color in colours.Concat(_recent.Take(12)))
         {
             var box = new Border
             {
-                Width = 21, Height = 21, Margin = new Thickness(0, 0, 5, 5), CornerRadius = new CornerRadius(4),
-                Background = new SolidColorBrush(color), BorderBrush = Ui.Brush("#3A4A60"), BorderThickness = new Thickness(1), Cursor = Cursors.Hand
+                Width = 13, Height = 13, Margin = new Thickness(0, 0, 1, 1),
+                Background = new SolidColorBrush(color), Cursor = Cursors.Hand
             };
             box.MouseLeftButtonDown += (_, _) => SetColor(color, true);
             _recentBox.Children.Add(box);
         }
     }
 
-    private void FromWheel()
-    {
-        var full = ColorWheel.FromHsv(_wheel.Hue, _wheel.Saturation, 1);
-        var t = _shade.Value;
-        byte Mix(byte v) => (byte)(t < 0 ? v * (1 + t) : v + (255 - v) * t);
-        SetColor(Color.FromRgb(Mix(full.R), Mix(full.G), Mix(full.B)), false);
-    }
+    private void FromWheel() => SetColor(ColorWheel.FromHsv(_wheel.Hue, _wheel.Saturation, _wheel.Value), false, true);
 
-    private void SetColor(Color color, bool remember)
+    private void SetColor(Color color, bool remember, bool fromWheel = false)
     {
         _color = color;
+        if (!fromWheel) _wheel.Show(color);
         _swatch.Background = new SolidColorBrush(color);
         _hex.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
         if (!remember) return;
