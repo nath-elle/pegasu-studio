@@ -2,6 +2,14 @@
 
 Editor de skins para Assetto Corsa (Windows). / Assetto Corsa skin editor (Windows).
 
+## Versão 0.5.3
+- Imagens aplicadas com mais nitidez: texturas pintadas em 4096 por padrão, ampliação bicúbica e redução por média de área
+- A resolução (2048/4096/8192) pode ser trocada a qualquer momento; formas e imagens são redesenhadas a partir do original (o histórico de desfazer é zerado)
+- Cor aplicada não escurece mais pelo sombreado da textura nas áreas claras; a prévia usa o mesmo escurecimento do material
+- Recorte por retângulo, além do recorte com pincel
+- Novo layout padrão de janelas, restaurado a cada abertura; o programa abre maximizado
+- Ícones novos para Selecionar peça e Ajustar objeto
+
 ## Versão 0.5.2
 - Borracha de objetos (O) e recorte com pincel (C): apagam ou mantêm só partes de uma forma ou imagem, sem tocar na pintura
 - Pincel e objetos na mesma camada
