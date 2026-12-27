@@ -744,7 +744,7 @@ public partial class CarView
         return doc;
     }
 
-    // Width 0 means: choose the painting resolution from the settings.
+    // Width 0 means: choose the painting resolution from the settings. Negative: keep the original size.
     private PaintDocument? CreateDocument(string name, int width, int height)
     {
         if (_model == null || _unsupported.Contains(name)) return null;
@@ -761,7 +761,8 @@ public partial class CarView
 
         var image = Read(name);
         if (image == null) return null;
-        if (width == 0)
+        if (width < 0) (width, height) = (image.Width, image.Height);
+        else if (width == 0)
         {
             var scale = Math.Max(1.0, (double)Settings.Current.TextureSize / Math.Max(image.Width, image.Height));
             width = (int)(image.Width * scale);
@@ -785,6 +786,8 @@ public partial class CarView
         _session.Caching = IsMaskTool(_tool);
         _renderer?.SetSkin(SkinFolder);
         _unsupported.Clear();
+        _flatUnpainted = null;
+        _flatShown = default;
         _changedSinceAutosave = false;
         _redraw = true;
         FillLayers();

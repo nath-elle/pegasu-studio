@@ -23,6 +23,7 @@ public partial class CarView
     private WriteableBitmap? _flatBitmap;
     private Matrix _flatMatrix = Matrix.Identity;
     private Point _flatDrag;
+    private PaintDocument? _flatUnpainted; // what the view shows of a texture nobody painted yet
 
     private void SetupView2D()
     {
@@ -98,7 +99,13 @@ public partial class CarView
             _flatName = first;
             DrawViewPanel();
         }
-        if (_unsupported.Contains(_flatName) || DocumentFor(_flatName) is not { } doc) { _flat.Source = null; return; }
+        // Looking at a texture must not prepare it for painting, which costs memory.
+        if (!_session.Documents.TryGetValue(_flatName, out var doc))
+        {
+            if (_flatUnpainted?.TextureName != _flatName) _flatUnpainted = CreateDocument(_flatName, -1, -1);
+            doc = _flatUnpainted;
+        }
+        if (doc == null) { _flat.Source = null; return; }
         if (_flatShown == (_session, doc.TextureName, doc.Version) && _flat.Source != null) return;
         _flatShown = (_session, doc.TextureName, doc.Version);
 
