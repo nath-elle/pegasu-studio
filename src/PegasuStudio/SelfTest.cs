@@ -125,6 +125,24 @@ public partial class CarView
         check(doc.Composed[2] == 240, $"colour kept on shaded paint ({doc.Composed[2]})");
     }
 
+    private static void CheckCompression(Action<bool, string> check)
+    {
+        // Gradient, hard edges and two alpha levels, opaque in the upper half.
+        var data = new byte[64 * 64 * 4];
+        for (var y = 0; y < 64; y++)
+        for (var x = 0; x < 64; x++)
+        {
+            var at = (y * 64 + x) * 4;
+            (data[at], data[at + 1], data[at + 2]) = x / 10 % 2 == 0 ? ((byte)(x * 4), (byte)(y * 4), (byte)200) : ((byte)250, (byte)250, (byte)250);
+            data[at + 3] = (byte)(y < 32 ? 255 : y * 2);
+        }
+        var packed = Bc7.Encode(new Pixels(64, 64, data));
+        var back = Bc7.Decode(packed, 0, 64, 64);
+        var error = back == null ? 999 : data.Zip(back.Data).Average(p => Math.Abs(p.First - p.Second));
+        check(packed.Length == 64 * 64 && error < 4, $"compression keeps the picture (mean difference {error:0.00})");
+        check(back != null && Enumerable.Range(0, 64 * 32).All(i => back.Data[i * 4 + 3] == 255), "opaque stays opaque");
+    }
+
     // Imports images, places one on the car and changes it.
     private async Task ObjectTest(string folder, Point centre, Action<bool, string> check)
     {
@@ -295,6 +313,7 @@ public partial class CarView
             "standard resolution and window layout");
         Settings.Current.TextureSize = 2048; // the checks below were written for this size
         CheckSharpness(Check);
+        CheckCompression(Check);
 
         var centre = new Point(Stage.ActualWidth * 0.45, Stage.ActualHeight * 0.5);
         Check(Raycast(centre, _ => true) != null, "ray hits the model");
@@ -365,6 +384,15 @@ public partial class CarView
         _folderName.Text = "pegasu_selftest";
         SaveSkin();
         Check(File.Exists(Path.Combine(_folder, "skins", "pegasu_selftest", "body.png")), "skin saved");
+        // A skin of a DDS texture is compressed and can be opened again.
+        var dds = new PaintDocument("selftest.dds", new Pixels(256, 256, new byte[256 * 256 * 4]), null, 1) { Changed = true };
+        var untouched = new PaintDocument("untouched.dds", new Pixels(256, 256, new byte[256 * 256 * 4]), null, 1) { Changed = true };
+        var mark = new Layer();
+        (mark.Data["selftest.dds"] = new byte[256 * 256 * 4])[3] = 255;
+        var (textures, bytes) = SkinFiles.Save(_folder, _skin, "pegasu_dds", new[] { dds, untouched }, new[] { mark }, UiValues(), false);
+        var written = Path.Combine(_folder, "skins", "pegasu_dds", "selftest.dds");
+        Check(textures.Count == 1 && bytes < 100_000 && Pixels.Decode(File.ReadAllBytes(written)) is { Width: 256 }
+            && !File.Exists(Path.Combine(_folder, "skins", "pegasu_dds", "untouched.dds")), $"compressed skin, only painted textures ({bytes} bytes)");
         var project = Path.Combine(folder, "test.pegasu");
         WriteProject(project);
         var objects = _session.Layers.Sum(l => l.Objects.Count);

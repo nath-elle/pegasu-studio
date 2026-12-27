@@ -39,12 +39,13 @@ public sealed record Pixels(int Width, int Height, byte[] Data)
             type = dxgi is 71 or 72 ? "DXT1" : dxgi is 74 or 75 ? "DXT3" : dxgi is 77 or 78 ? "DXT5" : "";
             if (dxgi is 28 or 29) { bits = 32; r = 0xff; g = 0xff00; b = 0xff0000; a = 0xff000000; }
             else if (dxgi is 87 or 88 or 91 or 93) { bits = 32; r = 0xff0000; g = 0xff00; b = 0xff; a = dxgi is 88 or 93 ? 0 : 0xff000000; }
-            else if (type == "") return null;
+            else if (type == "" && dxgi is not (98 or 99)) return null;
         }
 
+        if (dx10 && U(128) is 98 or 99) return Bc7.Decode(f, 148, w, h);
         if (type != "")
         {
-            if (type is not ("DXT1" or "DXT3" or "DXT5")) return null; // BC7 etc: not yet
+            if (type is not ("DXT1" or "DXT3" or "DXT5")) return null; // other formats: not yet
             var size = type == "DXT1" ? 8 : 16;
             var pos = start;
             var colors = new byte[16];

@@ -23,6 +23,7 @@ public partial class CarView
     private readonly DispatcherTimer _settle = new() { Interval = TimeSpan.FromMilliseconds(450) };
 
     private bool _keepShape = true;
+    private bool _straight = true;            // stamps level with the car, whatever the view angle
     private double _step = 5;                // millimetres
     private readonly StackPanel _adjustBody = new();
     private readonly TextBlock _adjustTitle = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };

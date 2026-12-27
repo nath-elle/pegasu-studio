@@ -108,7 +108,19 @@ public partial class CarView
         var normal = Vector3.Dot(hit.Normal, forward) > 0 ? -hit.Normal : hit.Normal;
         var side = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY));
         var cameraUp = Vector3.Cross(side, forward);
-        var up = cameraUp - normal * Vector3.Dot(cameraUp, normal);
+        var reference = cameraUp;
+        if (_straight && IsStamp(_tool))
+        {
+            // On the sides, upright means towards the sky. On roof and hood, along the car or across it,
+            // whichever is closest to the way the viewer looks.
+            if (MathF.Abs(normal.Y) < 0.8f) reference = Vector3.UnitY;
+            else
+            {
+                var flat = MathF.Abs(cameraUp.X) + MathF.Abs(cameraUp.Z) > 0.05f ? cameraUp : forward;
+                reference = MathF.Abs(flat.X) > MathF.Abs(flat.Z) ? new Vector3(MathF.Sign(flat.X), 0, 0) : new Vector3(0, 0, MathF.Sign(flat.Z));
+            }
+        }
+        var up = reference - normal * Vector3.Dot(reference, normal);
         up = up.LengthSquared() < 1e-4f ? Vector3.Normalize(Vector3.Cross(normal, side)) : Vector3.Normalize(up);
         return (normal, up);
     }
@@ -364,16 +376,16 @@ public partial class CarView
         var painting = _tool is not (Tool.Navigate or Tool.Picker or Tool.Transform);
         if (Adjusting && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift | ModifierKeys.Alt)) != 0)
         {
-            var factor = up ? 1.05f : 1 / 1.05f;
+            var factor = up ? 1.01f : 1 / 1.01f;
             if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) Edit(d => d with { Width = d.Width * factor, Height = d.Height * factor }, false);
             else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) Edit(d => d with { Width = d.Width * factor }, false);
-            else Edit(d => d with { Angle = d.Angle + (up ? 0.0873f : -0.0873f) }, false);
+            else Edit(d => d with { Angle = d.Angle + (up ? 0.01745f : -0.01745f) }, false);
             e.Handled = true;
             return;
         }
-        if (painting && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) SetSize(_size * (up ? 1.15 : 0.87));
-        else if (painting && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) _aspect = Math.Clamp(_aspect * (up ? 1.12f : 0.89f), 0.05f, 20);
-        else if (painting && Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) _angle += up ? 0.1309f : -0.1309f;
+        if (painting && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) SetSize(_size * (up ? 1.03 : 1 / 1.03));
+        else if (painting && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) _aspect = Math.Clamp(_aspect * (up ? 1.02f : 1 / 1.02f), 0.05f, 20);
+        else if (painting && Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) _angle += up ? 0.01745f : -0.01745f;
         else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) _fov = Math.Clamp(_fov - (up ? 3 : -3), 3, 100);
         else if (_free && _firstPerson) _target += -Offset() / _distance * (up ? 0.35f : -0.35f);
         else _distance = Math.Clamp(_distance * (up ? 0.88f : 1.14f), 0.1f, 60);

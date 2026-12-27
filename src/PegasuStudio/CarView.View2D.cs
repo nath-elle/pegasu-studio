@@ -60,13 +60,34 @@ public partial class CarView
 
     private void ShowFlatMatrix() => _flat.RenderTransform = new MatrixTransform(_flatMatrix);
 
+    private bool _bodyMissing;
+
     // The textures of the body first, then everything else that can be painted.
-    private List<string> TextureNames() => _renderer == null ? new List<string>() : _renderer.Meshes
+    private List<string> TextureNames() => Ranked().Select(t => t.Name).ToList();
+
+    // Looks for the bodywork: the largest surface, favouring car paint materials and telling names.
+    private List<(string Name, bool Body)> Ranked() => _renderer == null ? new() : _renderer.Meshes
         .Where(m => Paintable(m) && m.Material != null)
         .GroupBy(m => m.Diffuse!, StringComparer.OrdinalIgnoreCase)
-        .OrderByDescending(g => g.Sum(m => (long)m.Mesh.Indices.Length
-            * (m.Material!.Shader.Contains("damage") || m.Material.Props.GetValueOrDefault("useDetail") > 0.5f ? 100 : 1)))
-        .Select(g => g.Key).ToList();
+        .Select(g =>
+        {
+            var name = g.Key.ToLowerInvariant();
+            bool Has(params string[] words) => words.Any(name.Contains);
+            var paint = g.Any(m => m.Material!.Shader.Contains("damage") || m.Material.Props.GetValueOrDefault("useDetail") > 0.5f);
+            var told = Has("body", "skin", "livery", "carpaint", "paint");
+            var other = Has("int_", "interior", "cockpit", "glass", "window", "rim", "wheel", "tyre", "tire", "driver", "engine", "seat", "light");
+            double area = 0;
+            foreach (var m in g)
+            {
+                var p = m.Mesh.Positions;
+                var x = m.Mesh.Indices;
+                for (var i = 0; i + 2 < x.Length; i += 3)
+                    area += Vector3.Cross(p[x[i + 1]] - p[x[i]], p[x[i + 2]] - p[x[i]]).Length() / 2;
+            }
+            return (Name: g.Key, Body: (paint || told) && !other, Score: area * (paint ? 4 : 1) * (told ? 6 : 1) * (other ? 0.05 : 1));
+        })
+        .OrderByDescending(t => t.Score)
+        .Select(t => (t.Name, t.Body)).ToList();
 
     private void DrawViewPanel()
     {
@@ -86,6 +107,13 @@ public partial class CarView
         menu.HorizontalAlignment = HorizontalAlignment.Left;
         DockPanel.SetDock(menu, Dock.Top);
         _viewBody.Children.Add(menu);
+        if (_bodyMissing)
+        {
+            var warning = Ui.Label(L.T("Textura BODY (lataria) não encontrada.", "Body texture not found."), "#FFC46B");
+            warning.TextWrapping = TextWrapping.Wrap;
+            DockPanel.SetDock(warning, Dock.Top);
+            _viewBody.Children.Add(warning);
+        }
         Detach(_flatStage);
         _viewBody.Children.Add(_flatStage);
     }
@@ -95,8 +123,10 @@ public partial class CarView
         if (_model == null || !_panels.TryGetValue("view2d", out var panel) || !panel.State.Open) return;
         if (_flatName == null)
         {
-            if (TextureNames().FirstOrDefault() is not { } first) return;
-            _flatName = first;
+            var ranked = Ranked();
+            if (ranked.Count == 0) return;
+            _flatName = ranked[0].Name;
+            _bodyMissing = !ranked[0].Body;
             DrawViewPanel();
         }
         // Looking at a texture must not prepare it for painting, which costs memory.

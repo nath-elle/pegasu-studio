@@ -24,6 +24,7 @@ public sealed class Settings
 
     private static string FilePath => Path.Combine(AppContext.BaseDirectory, "pegasu-settings.json");
     public Dictionary<string, PanelState> Panels { get; set; } = new();
+    public bool LosslessSkins { get; set; } // 32-bit skins: four times larger
     public int TextureSize { get; set; } = 4096; // longest side of a painted texture, at least
 
     public static Settings Current { get; } = Load();

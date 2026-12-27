@@ -11,12 +11,13 @@ using System.Windows.Media;
 
 namespace PegasuStudio;
 
-/// <summary>The inventory panel: imported images and ready-made shapes.</summary>
+/// <summary>The stamp panel: imported images and ready-made shapes.</summary>
 public partial class CarView
 {
     private readonly DockPanel _assetsBody = new();
     private readonly WrapPanel _assetGrid = new();
     private bool _shapesTab;
+    private string? _folderShown;            // folder of the list being shown; null shows everything
     private string? _asset;                  // highlighted image of the inventory
     private static readonly SemaphoreSlim Thumbnails = new(2);
 
@@ -24,18 +25,38 @@ public partial class CarView
     {
         _assetsBody.Children.Clear();
         var top = new StackPanel();
-        var tabs = new WrapPanel();
-        tabs.Children.Add(Ui.Button(L.T("Imagens", "Images"), () => { _shapesTab = false; DrawAssetsPanel(); }, !_shapesTab));
-        tabs.Children.Add(Ui.Button(L.T("Formas", "Shapes"), () => { _shapesTab = true; DrawAssetsPanel(); }, _shapesTab));
-        top.Children.Add(tabs);
+        var bar = new WrapPanel();
+        void Add(string path, Action run, bool selected, string tip)
+        {
+            var button = Ui.Button(Ui.Shape(path, Ui.Brush("#EAF4FF"), 16), run, selected, tip);
+            button.Padding = new Thickness(5);
+            button.Margin = new Thickness(0, 0, 3, 3);
+            bar.Children.Add(button);
+        }
+        Add("M3,4 L21,4 L21,20 L3,20 Z M5,17 L10,11 L14,15 L16,13 L19,17", () => { _shapesTab = false; DrawAssetsPanel(); }, !_shapesTab,
+            L.T("Imagens", "Images"));
+        Add("M3,11 L11,11 L11,19 L3,19 Z M17,3 L22,12 L12,12 Z M17,14 a4,4 0 1 0 0.1,0", () => { _shapesTab = true; DrawAssetsPanel(); }, _shapesTab,
+            L.T("Formas", "Shapes"));
         if (!_shapesTab)
         {
-            var actions = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
-            actions.Children.Add(Ui.Button(L.T("Importar imagens", "Import images"), PickImages));
-            actions.Children.Add(Ui.Button(L.T("Importar pasta", "Import folder"), PickFolder));
-            actions.Children.Add(Ui.Button(L.T("Exportar", "Export"), ExportAsset, false, L.T("Salva uma cópia da imagem escolhida", "Saves a copy of the chosen image")));
-            actions.Children.Add(Ui.Button(L.T("Remover", "Remove"), RemoveAsset, false, L.T("Tira do inventário (o original não é apagado)", "Takes it out of the inventory (your original stays)")));
-            top.Children.Add(actions);
+            Add("M3,6 L15,6 L15,20 L3,20 Z M5,17 L8,13 L10,15 L11,14 L13,17 M19,2 L19,12 M14,7 L24,7", PickImages, false,
+                L.T("Importar imagens", "Import images"));
+            Add("M2,5 L9,5 L11,8 L22,8 L22,19 L2,19 Z M12,10 L12,17 M8.5,13.5 L15.5,13.5", PickFolder, false,
+                L.T("Importar uma pasta", "Import a folder"));
+            Add("M12,15 L12,3 M7,8 L12,3 L17,8 M4,14 L4,21 L20,21 L20,14", ExportAsset, false,
+                L.T("Exportar: salva uma cópia da imagem escolhida", "Export a copy of the chosen image"));
+            Add("M4,6 L20,6 M9,6 L9,3 L15,3 L15,6 M6,6 L7,21 L17,21 L18,6 M10,10 L10,17 M14,10 L14,17", RemoveAsset, false,
+                L.T("Remover da lista (o original não é apagado)", "Remove from the list (your original stays)"));
+        }
+        top.Children.Add(bar);
+        if (!_shapesTab && Folders() is { Count: > 0 } folders)
+        {
+            if (_folderShown != null && !folders.Contains(_folderShown)) _folderShown = null;
+            var menu = Ui.Menu((_folderShown ?? L.T("Todas as pastas", "All folders")) + "  ▾", () => folders.Prepend(null!).Select(f =>
+                (f ?? L.T("Todas as pastas", "All folders"), f == _folderShown, (Action)(() => { _folderShown = f; DrawAssetsPanel(); }))));
+            menu.Margin = new Thickness(0, 0, 0, 4);
+            menu.HorizontalAlignment = HorizontalAlignment.Stretch;
+            top.Children.Add(menu);
         }
         DockPanel.SetDock(top, Dock.Top);
         _assetsBody.Children.Add(top);
@@ -50,6 +71,11 @@ public partial class CarView
         if (_shapesTab) FillShapes();
         else FillImages();
     }
+
+    private static string FolderOf(string id) => id.Contains('/') ? id[..id.LastIndexOf('/')] : "";
+
+    private static List<string> Folders() => AssetLibrary.List().Select(FolderOf).Where(f => f.Length > 0)
+        .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(f => f, StringComparer.CurrentCultureIgnoreCase).ToList();
 
     private void FillShapes()
     {
@@ -72,25 +98,26 @@ public partial class CarView
         var ids = AssetLibrary.List();
         if (ids.Count == 0)
         {
-            var hint = Ui.Label(L.T("O inventário está vazio.\nImporte imagens ou uma pasta, ou arraste arquivos até aqui.",
-                "The inventory is empty.\nImport images or a folder, or drag files here."));
+            var hint = Ui.Label(L.T("Nenhuma estampa ainda.\nImporte imagens ou uma pasta, ou arraste arquivos até aqui.",
+                "No stamps yet.\nImport images or a folder, or drag files here."));
             hint.TextWrapping = TextWrapping.Wrap;
             _assetGrid.Children.Add(hint);
             return;
         }
-        foreach (var id in ids)
+        foreach (var id in ids.Where(i => _folderShown == null || FolderOf(i).Equals(_folderShown, StringComparison.OrdinalIgnoreCase)))
         {
-            var picture = new Image { Width = 72, Height = 60, Stretch = Stretch.Uniform };
+            var picture = new Image { Width = 62, Height = 50, Stretch = Stretch.Uniform };
             RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
             var name = Ui.Label(Path.GetFileNameWithoutExtension(id), "#D5E6F7");
-            name.Width = 74;
+            name.Width = 64;
             name.FontSize = 10;
             name.TextTrimming = TextTrimming.CharacterEllipsis;
             var tile = new StackPanel();
             tile.Children.Add(new Border { Child = picture, Background = Ui.Brush("#0E131B"), CornerRadius = new CornerRadius(5), Padding = new Thickness(2) });
             tile.Children.Add(name);
             var button = Ui.Button(tile, () => UseAsset(id), id == _asset, id);
-            button.Padding = new Thickness(3);
+            button.Padding = new Thickness(2);
+            button.Margin = new Thickness(0, 0, 3, 3);
             button.Tag = id;
             _assetGrid.Children.Add(button);
             LoadThumbnail(picture, id);
@@ -176,7 +203,7 @@ public partial class CarView
     private void RemoveAsset()
     {
         if (_asset == null) { Ui.Inform(L.T("Escolha uma imagem primeiro.", "Choose an image first.")); return; }
-        if (!Ui.Unattended && MessageBox.Show(L.T($"Tirar {_asset} do inventário?", $"Remove {_asset} from the inventory?"),
+        if (!Ui.Unattended && MessageBox.Show(L.T($"Tirar {_asset} da lista?", $"Remove {_asset} from the list?"),
                 "PEGASU Studio", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         try { AssetLibrary.Remove(_asset); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { MessageBox.Show(e.Message, "PEGASU Studio"); }

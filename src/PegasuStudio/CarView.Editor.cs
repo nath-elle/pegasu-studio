@@ -122,7 +122,7 @@ public partial class CarView
     {
         "color" => L.T("Cor", "Colour"),
         "layers" => L.T("Camadas", "Layers"),
-        "assets" => L.T("Inventário", "Assets"),
+        "assets" => L.T("Estampa", "Stamp"),
         "adjust" => L.T("Ajustes", "Adjust"),
         "view2d" => L.T("Textura 2D", "2D texture"),
         "parts" => L.T("Peças", "Parts"),
@@ -319,6 +319,8 @@ public partial class CarView
         {
             // Logarithmic: fine control from 1 mm to 2 m.
             _sizeSlider = Ui.Slider(0, 1, Math.Log(_size / 0.001) / Math.Log(2000), t => SetSize(0.001 * Math.Pow(2000, t), false), 130);
+            _sizeSlider.PreviewMouseWheel += (_, e) => { SetSize(_size + (e.Delta > 0 ? 0.001 : -0.001)); e.Handled = true; };
+            _sizeSlider.ToolTip = L.T("Rodinha do mouse aqui: ajuste de 1 em 1 mm", "Mouse wheel here: 1 mm steps");
             _sizeText = Ui.Label(SizeText(), "#EAF4FF");
             _sizeText.Width = 54;
             _sizeText.Margin = new Thickness(8, 0, 0, 0);
@@ -354,6 +356,10 @@ public partial class CarView
         }
         if (_tool is Tool.Navigate or Tool.Transform || IsMaskTool(_tool)) return;
 
+        if (IsStamp(_tool))
+            Options.Children.Add(Ui.Group("", Ui.Button(L.T("Reto no carro", "Level with car"), () => { _straight = !_straight; DrawOptions(); }, _straight,
+                L.T("Ligado: a estampa fica alinhada com o horizonte e o carro. Desligado: segue o ângulo da sua visão.",
+                    "On: the stamp stays level with the horizon and the car. Off: it follows the angle of your view."))));
         if (_tool == Tool.Image && _picture != null) Options.Children.Add(Ui.Group("", Fresh(_density)));
         Options.Children.Add(Ui.Group("", Ui.Menu(L.T($"Textura {Settings.Current.TextureSize} px  ▾", $"Texture {Settings.Current.TextureSize} px  ▾"), () =>
             new[] { 2048, 4096, 8192 }.Select(size => (
@@ -836,9 +842,23 @@ public partial class CarView
         }
         _skinBody.Children.Add(Ui.Label(L.T("Pasta da nova skin", "New skin folder")));
         _skinBody.Children.Add(Fresh(_folderName));
+        _skinBody.Children.Add(Ui.Label(L.T("Tamanho dos arquivos", "File size")));
+        var formats = new WrapPanel();
+        formats.Children.Add(Ui.Button(L.T("Compactada", "Compressed"), () => SetLossless(false), !Settings.Current.LosslessSkins,
+            L.T("BC7: um quarto do tamanho, diferença quase invisível", "BC7: a quarter of the size, hardly any visible difference")));
+        formats.Children.Add(Ui.Button(L.T("Sem perdas", "Lossless"), () => SetLossless(true), Settings.Current.LosslessSkins,
+            L.T("32 bits: arquivos quatro vezes maiores", "32-bit: files four times larger")));
+        _skinBody.Children.Add(formats);
         var save = Ui.Button(L.T("Salvar como skin", "Save as skin"), SaveSkin, true);
         save.Margin = new Thickness(0, 8, 0, 0);
         _skinBody.Children.Add(save);
+    }
+
+    private void SetLossless(bool on)
+    {
+        Settings.Current.LosslessSkins = on;
+        Settings.Current.Save();
+        DrawSkinPanel();
     }
 
     private Dictionary<string, string> UiValues() => _ui.ToDictionary(p => p.Key, p => p.Value.Text);
@@ -851,11 +871,13 @@ public partial class CarView
         try
         {
             Mouse.OverrideCursor = Cursors.Wait;
-            SkinFiles.Save(_folder, _skin, name, _session.Documents.Values, UiValues());
+            var (textures, bytes) = SkinFiles.Save(_folder, _skin, name, _session.Documents.Values, _session.Layers, UiValues(), Settings.Current.LosslessSkins);
             _session.Unsaved = false;
             if (!_car.Skins.Contains(name, StringComparer.OrdinalIgnoreCase)) _car.Skins.Add(name);
             Mouse.OverrideCursor = null;
-            Ui.Inform(L.T($"Skin salva na pasta “{name}”. Ela já aparece no jogo.", $"Skin saved to “{name}”. It now shows up in the game."));
+            var list = string.Join("\n", textures.Take(12)) + (textures.Count > 12 ? "\n…" : "");
+            Ui.Inform(L.T($"Skin salva na pasta “{name}”. Ela já aparece no jogo.\n\n{textures.Count} textura(s), {bytes / 1048576.0:0} MB:\n{list}",
+                $"Skin saved to “{name}”. It now shows up in the game.\n\n{textures.Count} texture(s), {bytes / 1048576.0:0} MB:\n{list}"));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

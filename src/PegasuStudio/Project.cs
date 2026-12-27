@@ -17,8 +17,8 @@ public static class SkinFiles
     public static readonly string[] UiFields = { "skinname", "drivername", "country", "team", "number", "priority" };
 
     /// <summary>Writes a new skin folder. Skins not made by PEGASU are never overwritten.</summary>
-    public static void Save(string carFolder, string? baseSkin, string newSkin,
-        IEnumerable<PaintDocument> documents, IReadOnlyDictionary<string, string> ui)
+    public static (List<string> Textures, long Bytes) Save(string carFolder, string? baseSkin, string newSkin,
+        IEnumerable<PaintDocument> documents, IReadOnlyList<Layer> layers, IReadOnlyDictionary<string, string> ui, bool lossless)
     {
         if (newSkin.Length == 0 || newSkin.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || newSkin.Trim('.', ' ') != newSkin)
             throw new InvalidOperationException(L.T("Nome de pasta inválido.", "Invalid folder name."));
@@ -35,9 +35,22 @@ public static class SkinFiles
             foreach (var file in Directory.GetFiles(Path.Combine(skins, baseSkin)))
                 File.Copy(file, Path.Combine(target, Path.GetFileName(file)), true);
 
+        var written = new List<string>();
+        long bytes = 0;
         foreach (var doc in documents.Where(d => d.Changed))
         {
             var file = Path.Combine(target, Path.GetFileName(doc.TextureName));
+            // A texture an object only passed over while being moved has nothing on it: not saved.
+            if (!Painted(doc.TextureName, layers))
+            {
+                if (baseSkin != null && !baseSkin.Equals(newSkin, StringComparison.OrdinalIgnoreCase))
+                {
+                    var original = Path.Combine(skins, baseSkin, Path.GetFileName(doc.TextureName));
+                    if (File.Exists(original)) File.Copy(original, file, true);
+                    else File.Delete(file);
+                }
+                continue;
+            }
             var image = new Pixels(doc.Width, doc.Height, doc.Composed);
             var extension = Path.GetExtension(file).ToLowerInvariant();
             if (extension is ".png" or ".jpg" or ".jpeg")
@@ -47,7 +60,10 @@ public static class SkinFiles
                 using var stream = File.Create(file);
                 encoder.Save(stream);
             }
+            else if (!lossless && image.Width % 4 == 0 && image.Height % 4 == 0) WriteBc7(file, image);
             else WriteDds(file, image);
+            written.Add(Path.GetFileName(file));
+            bytes += new FileInfo(file).Length;
         }
 
         var path = Path.Combine(target, "ui_skin.json");
@@ -62,6 +78,57 @@ public static class SkinFiles
             WriteIndented = true,
             Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
         }));
+        return (written, bytes);
+    }
+
+    private static bool Painted(string texture, IReadOnlyList<Layer> layers)
+    {
+        foreach (var layer in layers)
+        {
+            if (!layer.Visible || layer.Opacity <= 0) continue;
+            foreach (var buffers in new[] { layer.Data, layer.Raster, layer.Top })
+                if (buffers.TryGetValue(texture, out var data))
+                    for (var i = 3; i < data.Length; i += 4)
+                        if (data[i] != 0) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Compressed BC7 DDS with mipmaps.</summary>
+    private static void WriteBc7(string path, Pixels image)
+    {
+        int w = image.Width, h = image.Height, levels = 1;
+        for (var s = Math.Max(w, h); s > 1; s /= 2) levels++;
+        using var writer = new BinaryWriter(File.Create(path));
+        writer.Write(0x20534444);
+        foreach (var v in new[] { 124, 0xA1007, h, w, Bc7.Size(w, h), 0, levels }) writer.Write(v);
+        for (var i = 0; i < 11; i++) writer.Write(0);
+        foreach (var v in new uint[] { 32, 4, 0x30315844, 0, 0, 0, 0, 0, 0x401008, 0, 0, 0, 0 }) writer.Write(v);
+        foreach (var v in new[] { 98, 3, 0, 1, 0 }) writer.Write(v); // BC7_UNORM, 2D, one image
+        var level = image;
+        while (true)
+        {
+            writer.Write(Bc7.Encode(level));
+            if (level.Width == 1 && level.Height == 1) break;
+            level = Smaller(level);
+        }
+    }
+
+    private static Pixels Smaller(Pixels image)
+    {
+        int w = image.Width, h = image.Height, nw = Math.Max(1, w / 2), nh = Math.Max(1, h / 2);
+        var data = image.Data;
+        var next = new byte[nw * nh * 4];
+        for (var y = 0; y < nh; y++)
+        for (var x = 0; x < nw; x++)
+        for (var k = 0; k < 4; k++)
+        {
+            int x0 = Math.Min(x * 2, w - 1), x1 = Math.Min(x * 2 + 1, w - 1);
+            int y0 = Math.Min(y * 2, h - 1), y1 = Math.Min(y * 2 + 1, h - 1);
+            next[(y * nw + x) * 4 + k] = (byte)((data[(y0 * w + x0) * 4 + k] + data[(y0 * w + x1) * 4 + k]
+                + data[(y1 * w + x0) * 4 + k] + data[(y1 * w + x1) * 4 + k] + 2) / 4);
+        }
+        return new Pixels(nw, nh, next);
     }
 
     /// <summary>Uncompressed BGRA DDS with mipmaps: no quality is lost.</summary>
