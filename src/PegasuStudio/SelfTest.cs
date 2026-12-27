@@ -201,7 +201,6 @@ public partial class CarView
         check(thumbnail != null && loaded != null && loaded.Levels.Count > 10, "large picture loaded");
 
         var standard = AssetLibrary.List().Where(i => i.StartsWith(AssetLibrary.Standard + "/", StringComparison.Ordinal)).ToList();
-        if (standard.Count == 0) File.AppendAllText(Path.Combine(folder, "selftest.log"), "resources: " + string.Join(", ", typeof(AssetLibrary).Assembly.GetManifestResourceNames().Take(8)) + " / " + AssetLibrary.Folder + "\n");
         check(standard.Count >= 30 && Folders().Contains("Padrão/Números") && AssetLibrary.Get(standard[0]) != null,
             $"standard stamps ({standard.Count})");
         AssetLibrary.Import(new[] { Path.Combine(sources, "sticker.png") }, false);

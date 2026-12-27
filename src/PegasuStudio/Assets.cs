@@ -349,8 +349,8 @@ public static class AssetLibrary
         var program = typeof(AssetLibrary).Assembly;
         foreach (var resource in program.GetManifestResourceNames())
         {
-            if (!resource.StartsWith("stamp|", StringComparison.Ordinal)) continue;
-            var relative = resource["stamp|".Length..].Replace('\\', '/').Replace("Numeros/", "Números/");
+            if (!resource.StartsWith("stamp.", StringComparison.Ordinal)) continue;
+            var relative = resource["stamp.".Length..].Replace('\\', '/').Replace("Numeros/", "Números/");
             var target = Path.Combine(Folder, Standard, relative.Replace('/', Path.DirectorySeparatorChar));
             if (File.Exists(target)) continue;
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
