@@ -286,6 +286,7 @@ public partial class CarView
 
         // Cut out: only what the brush passes over stays.
         var above = left + new System.Windows.Vector(0, -0.14 * pixels);
+        { var d = _session.Layers.SelectMany(l => l.Objects).Last(); var h = Raycast(above, IsTarget)!.Value; File.AppendAllText(Path.Combine(folder, "selftest.log"), $"probe {Seen(above)} left {Seen(left)} front={d.Front} size={d.Width}x{d.Height} centre={d.Center} n={d.Normal} hit={h.Point} hn={h.Normal} tool={_tool} adjust={_panels["adjust"].State.Open}\n"); }
         check(Yellow(Seen(above)), "second probe is on the picture");
         SetTool(Tool.Cut);
         check(!Yellow(Seen(left)), "not yet kept parts are faint");
