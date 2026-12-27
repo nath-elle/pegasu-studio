@@ -139,27 +139,27 @@ public partial class CarView
     // Keeps (or takes away) the rectangle between the first corner and this point.
     private void ApplyBox(System.Numerics.Vector3 point)
     {
-        if (_session.Ghost is not { } g || _boxFrom is not { } from) return;
-        var end = OnObject(from, point);
+        if (_session.Ghost is not { } g || _boxFrom is not { } source) return;
+        var end = OnObject(source, point);
         var low = System.Numerics.Vector2.Min(_boxStart, end);
         var high = System.Numerics.Vector2.Max(_boxStart, end);
-        var next = from;
+        var next = source;
         if (high.X - low.X > 0.004f && high.Y - low.Y > 0.004f) // a plain click changes nothing
         {
-            var mask = from.Mask?.Clone() ?? ObjectMask.For(from, 255);
-            float cellX = from.Width / mask.Width, cellY = from.Height / mask.Height;
+            var mask = source.Mask?.Clone() ?? ObjectMask.For(source, 255);
+            float cellX = source.Width / mask.Width, cellY = source.Height / mask.Height;
             for (var y = 0; y < mask.Height; y++)
             {
-                var bottom = y * cellY - from.Height / 2;
+                var bottom = y * cellY - source.Height / 2;
                 var inY = Math.Clamp((MathF.Min(bottom + cellY, high.Y) - MathF.Max(bottom, low.Y)) / cellY, 0, 1);
                 for (var x = 0; x < mask.Width; x++)
                 {
-                    var left = x * cellX - from.Width / 2;
+                    var left = x * cellX - source.Width / 2;
                     var inside = inY * Math.Clamp((MathF.Min(left + cellX, high.X) - MathF.Max(left, low.X)) / cellX, 0, 1);
                     mask.Data[y * mask.Width + x] = (byte)(mask.Data[y * mask.Width + x] * (_cutRemoves ? 1 - inside : inside) + 0.5f);
                 }
             }
-            next = from with { Mask = mask };
+            next = source with { Mask = mask };
             _maskChanged = true;
         }
         g.Layer.Objects[g.Index] = next;
