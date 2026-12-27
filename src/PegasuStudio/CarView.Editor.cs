@@ -50,6 +50,8 @@ public partial class CarView
             _session.Unsaved = _changedSinceAutosave = _redraw = true;
         });
         _wheel.Picked += FromWheel;
+        // The wheel moves the options sideways when they do not fit; over a slider it still adjusts the value.
+        OptionsScroll.MouseWheel += (_, e) => { OptionsScroll.ScrollToHorizontalOffset(OptionsScroll.HorizontalOffset - e.Delta); e.Handled = true; };
         ScrollViewer.SetHorizontalScrollBarVisibility(_layerList, ScrollBarVisibility.Disabled);
         _colorBody.SizeChanged += (_, _) => ArrangeColor();
         _hex.KeyDown += (_, e) => { if (e.Key == Key.Enter) FromHex(); };

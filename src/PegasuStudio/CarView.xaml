@@ -5,8 +5,11 @@
     <Border DockPanel.Dock="Top" Background="#1B2433" BorderBrush="#18FFFFFF" BorderThickness="1" CornerRadius="10" Padding="4,3" Margin="0,0,0,6">
       <DockPanel x:Name="TopBar" Height="32"/>
     </Border>
-    <Border DockPanel.Dock="Top" Background="#182030" BorderBrush="#18FFFFFF" BorderThickness="1" CornerRadius="10" Padding="6,3" Margin="0,0,0,6" MinHeight="40">
-      <WrapPanel x:Name="Options"/>
+    <Border DockPanel.Dock="Top" Background="#182030" BorderBrush="#18FFFFFF" BorderThickness="1" CornerRadius="10" Padding="6,3" Margin="0,0,0,6" Height="42">
+      <!-- One row of fixed height, so the 3D view never changes size when the tool changes. -->
+      <ScrollViewer x:Name="OptionsScroll" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Focusable="False">
+        <StackPanel x:Name="Options" Orientation="Horizontal"/>
+      </ScrollViewer>
     </Border>
     <Border DockPanel.Dock="Left" Background="#151D2A" BorderBrush="#18FFFFFF" BorderThickness="1" CornerRadius="10" Padding="5" Margin="0,0,6,0">
       <StackPanel x:Name="Toolbar"/>
