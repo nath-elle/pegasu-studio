@@ -2,6 +2,10 @@
 
 Editor de skins para Assetto Corsa (Windows). / Assetto Corsa skin editor (Windows).
 
+## Versão 0.5.6
+- Ampliação de imagens sem filete escuro ou claro ao lado das bordas
+- 0.5.5: compressão mantém cores opostas no mesmo bloco
+
 ## Versão 0.5.4
 - Skins compactadas em BC7 (um quarto do tamanho; opção "Sem perdas" em Salvar skin) e só as texturas que têm pintura são gravadas
 - "Reto no carro": a estampa fica alinhada com o horizonte, qualquer que seja o ângulo da câmera
