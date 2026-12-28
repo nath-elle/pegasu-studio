@@ -69,6 +69,14 @@ Bibliotecas: Vortice.Windows (MIT).
 - Traços rápidos contínuos; bordas sem halo claro sobre a pintura do carro
 - Escolha de várias peças; painéis redimensionáveis pelas bordas; visual refeito; texturas até 8192
 
+## Versão 0.6.4
+- Recorte: retângulo com prévia, vários retângulos se somam, clicar noutra estampa passa o recorte para ela
+- Menos engasgos ao pintar; texturas de peças escondidas não são mais carregadas
+- Espelhar mantém a mesma inclinação do outro lado; cópias ficam vinculadas (ícone de corrente nas camadas)
+- Texto atualiza em tempo real, com contorno e sombra configuráveis
+- Curvar estampas, projetar "Pela câmera" e "Ver além do carro"
+- Câmera começa em 3ª pessoa; "Chapada" agora se chama "Recolorir"; barra superior sem corte
+
 ## Baixar o programa
 Aba **Actions** → execução mais recente com ✓ → **Artifacts** → `PEGASU-Studio-win64`.
 
