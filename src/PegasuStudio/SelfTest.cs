@@ -457,15 +457,17 @@ public partial class CarView
         float Kept() => Objects()[count - 2].Mask is { } m ? m.Data.Count(v => v > 127) / (float)m.Data.Length : 1;
         void DragBox(double x, double y, double toX, double toY)
         {
-            var middle = ToScreen(Objects()[count - 2].Center)!.Value;
-            PaintDown(middle + new System.Windows.Vector(x, y));
-            BoxTo(middle + new System.Windows.Vector(toX, toY));
+            // Corners as fractions of the object, whatever its size on screen.
+            var s = Objects()[count - 2].ToStamp();
+            Point Spot(double u, double v) => ToScreen(s.Center + s.Right * (float)(u * 2 * s.HalfWidth) + s.Up * (float)(v * 2 * s.HalfHeight))!.Value;
+            PaintDown(Spot(x, y));
+            BoxTo(Spot(toX, toY));
             PaintUp();
         }
-        DragBox(-25, -20, -3, 20);
+        DragBox(-0.4, -0.4, -0.05, 0.4);
         var first = Kept();
         check(first > 0.01f && first < 0.9f, $"first rectangle keeps a part ({first:0.00})");
-        DragBox(3, -20, 25, 20);
+        DragBox(0.05, -0.4, 0.4, 0.4);
         check(Kept() > first * 1.4f, $"second rectangle adds ({Kept():0.00})");
         check(Objects()[count - 1].Mask != null, "copy is cut too");
         FinishCut();
