@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 
 namespace PegasuStudio;
@@ -61,6 +62,8 @@ public partial class CarView
     {
         Gizmo.Children.Clear();
         _handles.Clear();
+        DrawBeyond();
+        DrawCut();
         if (_tool != Tool.Transform || SelectedDecal is not { } decal || Vector3.Dot(decal.Normal, Eye - decal.Center) <= 0) return;
         var s = decal.ToStamp();
         Point? Corner(float x, float y) => ToScreen(s.Center + s.Right * (s.HalfWidth * x) + s.Up * (s.HalfHeight * y));
@@ -129,6 +132,61 @@ public partial class CarView
         }
         Round(turn, Handle.Turn, "M19,8 A8,8 0 1 0 20,13 M20,3 L20,9 L14,9", "");
         Round(turn + new System.Windows.Vector(32, 0), Handle.Mirror, "M12,3 L12,21 M9,7 L3,12 L9,17 Z M15,7 L21,12 L15,17 Z", "");
+    }
+
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Picture, BitmapSource> _onScreen = new();
+
+    // The whole picture drawn flat over the view, so what passes the bodywork can be seen too.
+    private void Overlay(Stamp s, Picture picture, bool flip, double opacity)
+    {
+        Point? Corner(float x, float y) => ToScreen(s.Center + s.Right * (s.HalfWidth * x) + s.Up * (s.HalfHeight * y));
+        var side = flip ? -1f : 1f;
+        if (Corner(-side, 1) is not { } topLeft || Corner(side, 1) is not { } topRight || Corner(-side, -1) is not { } bottomLeft) return;
+        if (!_onScreen.TryGetValue(picture, out var bitmap))
+        {
+            var level = picture.Levels.First(l => Math.Max(l.Width, l.Height) <= 1024);
+            bitmap = BitmapSource.Create(level.Width, level.Height, 96, 96, PixelFormats.Bgra32, null, level.Data, level.Width * 4);
+            _onScreen.Add(picture, bitmap);
+        }
+        double w = bitmap.PixelWidth, h = bitmap.PixelHeight;
+        Gizmo.Children.Add(new Image
+        {
+            Source = bitmap, Width = w, Height = h, Stretch = Stretch.Fill, Opacity = opacity,
+            RenderTransform = new MatrixTransform((topRight.X - topLeft.X) / w, (topRight.Y - topLeft.Y) / w,
+                (bottomLeft.X - topLeft.X) / h, (bottomLeft.Y - topLeft.Y) / h, topLeft.X, topLeft.Y)
+        });
+    }
+
+    private void DrawBeyond()
+    {
+        if (!Settings.Current.ShowBeyond) return;
+        if (_tool == Tool.Transform && SelectedDecal is { Shape: Tool.Image, Visible: true } d
+            && Vector3.Dot(d.Normal, Eye - d.Center) > 0 && PictureOf(d.Asset, d.Bend, 1024) is { } selected)
+            Overlay(d.ToStamp(), selected, d.Flip, 0.35);
+        else if (_tool == Tool.Image && _preview.Active && _picture != null)
+            Overlay(_preview.Stamp, _picture, _preview.Flip, 0.35);
+    }
+
+    // While cutting: the whole object faintly, its border, and the rectangle being dragged.
+    private void DrawCut()
+    {
+        if (_tool != Tool.Cut || _session.Ghost is not { } g || !_session.Layers.Contains(g.Layer) || g.Index >= g.Layer.Objects.Count) return;
+        var decal = g.Layer.Objects[g.Index];
+        if (Vector3.Dot(decal.Normal, Eye - decal.Center) <= 0) return;
+        var s = decal.ToStamp();
+        if (decal.Shape == Tool.Image && PictureOf(decal.Asset, decal.Bend, 1024) is { } picture) Overlay(s, picture, decal.Flip, 0.25);
+        Point? At(float x, float y) => ToScreen(s.Center + s.Right * x + s.Up * y);
+        void Box(System.Numerics.Vector2 a, System.Numerics.Vector2 b, string colour, string? fill)
+        {
+            if (At(a.X, a.Y) is not { } p || At(b.X, a.Y) is not { } q || At(b.X, b.Y) is not { } r || At(a.X, b.Y) is not { } t) return;
+            var shape = new Polygon { Points = new PointCollection { p, q, r, t }, Stroke = Ui.Brush(colour), StrokeThickness = 1.5 };
+            if (fill != null) shape.Fill = Ui.Brush(fill);
+            else shape.StrokeDashArray = new DoubleCollection { 4, 3 };
+            Gizmo.Children.Add(shape);
+        }
+        var half = new System.Numerics.Vector2(s.HalfWidth, s.HalfHeight);
+        Box(-half, half, "#FFFFFF", null);
+        if (_boxFrom != null) Box(_boxStart, _boxEnd, _cutRemoves ? "#FF5A5A" : "#39E05A", _cutRemoves ? "#40FF5A5A" : "#4039E05A");
     }
 
     private void Line(Point a, Point b, string colour, double thickness) =>
@@ -230,7 +288,7 @@ public partial class CarView
     // The picture of the live copy, with its erased and cut parts applied.
     private Picture? LivePicture(Decal decal)
     {
-        if (decal.Shape != Tool.Image || decal.Asset == null || AssetLibrary.Get(decal.Asset) is not { } picture) return null;
+        if (decal.Shape != Tool.Image || PictureOf(decal.Asset, decal.Bend, _draft == null ? 4096 : 1024) is not { } picture) return null;
         if (_draft == null || decal.Mask is not { } mask) return picture;
         if (_liveSource == picture && _liveMask == mask && _liveFlip == decal.Flip) return _livePicture;
         var level = picture.Levels[0];

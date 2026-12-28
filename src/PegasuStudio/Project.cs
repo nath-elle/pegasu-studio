@@ -170,7 +170,9 @@ public sealed class ProjectFile
         List<DecalInfo>? Objects = null, List<string>? Top = null);
     public sealed record DecalInfo(string Name, bool Visible, float Opacity, Tool Shape, string? Asset, uint Color,
         float[] Center, float[] Normal, float[] Up, float Angle, float Width, float Height, bool Flip, List<int>? Parts,
-        int MaskWidth = 0, int MaskHeight = 0, int Tint = 0, string? MaskEntry = null, bool Front = false);
+        int MaskWidth = 0, int MaskHeight = 0, int Tint = 0, string? MaskEntry = null, bool Front = false,
+        float Bend = 0, string? Text = null, bool Camera = false, string? Pair = null, bool Loose = false,
+        bool Reversed = false, bool Follow = false);
     public sealed record PieceInfo(string Texture, bool Top, int X, int Y, int Width, int Height);
     public sealed record ChangeInfo(int Layer, List<DecalInfo> Before, List<DecalInfo> After);
     public sealed record StepInfo(string Kind, string Label, int Layer = 0, int At = 0, int To = 0, bool Added = false,
@@ -204,7 +206,8 @@ public sealed class ProjectFile
             string? entry = null;
             if (o.Mask != null && !masks.TryGetValue(o.Mask, out entry)) masks[o.Mask] = entry = $"masks/{masks.Count}";
             return new DecalInfo(o.Name, o.Visible, o.Opacity, o.Shape, o.Asset, o.Color, Numbers(o.Center), Numbers(o.Normal),
-                Numbers(o.Up), o.Angle, o.Width, o.Height, o.Flip, o.Parts?.ToList(), o.Mask?.Width ?? 0, o.Mask?.Height ?? 0, o.Tint, entry, o.Front);
+                Numbers(o.Up), o.Angle, o.Width, o.Height, o.Flip, o.Parts?.ToList(), o.Mask?.Width ?? 0, o.Mask?.Height ?? 0, o.Tint, entry, o.Front,
+                o.Bend, o.Text, o.Camera, o.Pair, o.Loose, o.Reversed, o.Follow);
         }
 
         var layers = all.Select(l => new LayerInfo(l.Name, l.Visible, l.Opacity, l.Icon, l.Color, l.Data.Keys.ToList(),
@@ -312,7 +315,8 @@ public sealed class ProjectFile
                 // Never an arbitrary path: only what was unpacked above or is already in the inventory.
                 Asset = o.Asset == null ? null : names.GetValueOrDefault(o.Asset),
                 Center = Vector(o.Center), Normal = Vector(o.Normal), Up = Vector(o.Up), Angle = o.Angle,
-                Width = o.Width, Height = o.Height, Flip = o.Flip, Tint = o.Tint, Parts = o.Parts, Front = o.Front
+                Width = o.Width, Height = o.Height, Flip = o.Flip, Tint = o.Tint, Parts = o.Parts, Front = o.Front, Bend = o.Bend, Text = o.Text, Camera = o.Camera,
+                Pair = o.Pair, Loose = o.Loose, Reversed = o.Reversed, Follow = o.Follow
             };
         }
 

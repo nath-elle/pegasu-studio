@@ -28,6 +28,7 @@ public sealed class Settings
     public int TextureSize { get; set; } = 4096; // longest side of a painted texture, at least
     public bool FrontOnly { get; set; } = true; // paint does not go through to covered surfaces
     public bool Snap { get; set; } = true; // guides that align objects while they are moved
+    public bool ShowBeyond { get; set; } // stamps show whole on screen, past the bodywork
 
     public static Settings Current { get; } = Load();
 

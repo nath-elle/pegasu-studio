@@ -14,7 +14,7 @@ public partial class CarView
     private readonly HashSet<ObjectMask> _strokeMasks = new(); // copies this stroke may write on
     private bool _maskChanged;
     private bool _cutBox;                                   // cut by dragging a rectangle
-    private System.Numerics.Vector2 _boxStart;              // first corner, in the object's own space
+    private System.Numerics.Vector2 _boxStart, _boxEnd;     // corners, in the object's own space
     private Decal? _boxFrom;                                // the object before the drag
 
     private static bool IsMaskTool(Tool tool) => tool is Tool.ObjectEraser or Tool.Cut;
@@ -54,39 +54,79 @@ public partial class CarView
         if (_session.Ghost is not { } g || g.Index >= g.Layer.Objects.Count || g.Layer.Objects[g.Index].Mask == null) return;
         var list = g.Layer.Objects.ToList();
         list[g.Index] = list[g.Index] with { Mask = null };
+        SyncPair(list, g.Index);
         _session.SetObjects(g.Layer, list, L.T("Mostrar objeto inteiro", "Show the whole object"));
         _changedSinceAutosave = _redraw = true;
         FillLayers();
     }
 
+    // Where a point of the screen falls on the object, on the car or beyond it.
+    private System.Numerics.Vector2? PointOn(Point at, Decal decal)
+    {
+        if (Raycast(at, m => m.Diffuse != null) is { } hit)
+        {
+            var s = decal.ToStamp();
+            if (MathF.Abs(System.Numerics.Vector3.Dot(hit.Point - s.Center, s.Normal)) <= s.Depth) return OnObject(decal, hit.Point);
+        }
+        return Local(at, decal);
+    }
+
     private bool MaskDown(Point at)
     {
-        if (Raycast(at, IsTarget) is not { } hit) return false;
-        if (_tool == Tool.Cut && (_session.Ghost is not { } g || !_session.Layers.Contains(g.Layer) || g.Index >= g.Layer.Objects.Count))
+        var onCar = Raycast(at, IsTarget);
+        if (_tool == Tool.Cut)
         {
-            // Nothing chosen yet: the first click picks the object.
-            if (Find(hit) is not { } found) return true;
-            (_selectedLayer, _selectedIndex) = found;
-            SetGhost(found);
-            return true;
+            var has = _session.Ghost is { } g && _session.Layers.Contains(g.Layer) && g.Index < g.Layer.Objects.Count;
+            // Clicking another object takes that one.
+            if (onCar is { } on && Find(on) is { } found)
+            {
+                var inside = false;
+                if (has)
+                {
+                    var current = _session.Ghost!.Value.Layer.Objects[_session.Ghost!.Value.Index];
+                    var p = OnObject(current, on.Point);
+                    inside = MathF.Abs(p.X) <= current.Width / 2 && MathF.Abs(p.Y) <= current.Height / 2
+                        && System.Numerics.Vector3.Dot(on.Normal, current.Normal) > 0;
+                }
+                if (!has || (!inside && (found.Layer != _session.Ghost!.Value.Layer || found.Index != _session.Ghost!.Value.Index)))
+                {
+                    (_selectedLayer, _selectedIndex) = found;
+                    SetGhost(found);
+                    return true;
+                }
+            }
+            else if (!has) return false;
         }
+        System.Numerics.Vector2 corner = default;
+        var box = _tool == Tool.Cut && _cutBox;
+        if (box)
+        {
+            var target = _session.Ghost!.Value;
+            if (PointOn(at, target.Layer.Objects[target.Index]) is not { } start) return false;
+            corner = start;
+        }
+        else if (onCar == null) return false;
+
         _maskBefore = new Dictionary<Layer, List<Decal>>();
         _strokeMasks.Clear();
         _maskChanged = false;
         _painting = true;
-        var stamp = StampAt(hit);
-        _lastPoint = stamp.Center;
         _lastPaint = _before = at;
         _trail.Clear();
         _preview.Active = false;
         _boxFrom = null;
-        if (_tool == Tool.Cut && _cutBox && _session.Ghost is { } target)
+        if (box)
         {
+            var target = _session.Ghost!.Value;
             _boxFrom = target.Layer.Objects[target.Index];
-            _boxStart = OnObject(_boxFrom, stamp.Center);
+            _boxStart = _boxEnd = corner;
             _maskBefore[target.Layer] = target.Layer.Objects.ToList();
+            _lastPoint = null;
+            _redraw = true;
             return true;
         }
+        var stamp = StampAt(onCar!.Value);
+        _lastPoint = stamp.Center;
         ApplyMask(new[] { new Segment(stamp.Center, stamp) });
         return true;
     }
@@ -94,11 +134,7 @@ public partial class CarView
     private void ApplyMask(IReadOnlyList<Segment> segments)
     {
         if (_maskBefore == null) return;
-        if (_boxFrom != null)
-        {
-            if (segments.Count > 0) ApplyBox(segments[^1].Stamp.Center);
-            return;
-        }
+        if (_boxFrom != null) return; // the rectangle follows the mouse by itself
         var cutting = _tool == Tool.Cut;
         var changed = new HashSet<Layer>();
         foreach (var layer in _session.Layers)
@@ -136,17 +172,17 @@ public partial class CarView
         return new(System.Numerics.Vector3.Dot(d, s.Right), System.Numerics.Vector3.Dot(d, s.Up));
     }
 
-    // Keeps (or takes away) the rectangle between the first corner and this point.
-    private void ApplyBox(System.Numerics.Vector3 point)
+    // Keeps (or takes away) the rectangle between the first corner and this point. Rectangles add up.
+    private void BoxTo(Point at)
     {
-        if (_session.Ghost is not { } g || _boxFrom is not { } source) return;
-        var end = OnObject(source, point);
+        if (_session.Ghost is not { } g || _boxFrom is not { } source || PointOn(at, source) is not { } end) return;
+        _boxEnd = end;
         var low = System.Numerics.Vector2.Min(_boxStart, end);
         var high = System.Numerics.Vector2.Max(_boxStart, end);
         var next = source;
         if (high.X - low.X > 0.004f && high.Y - low.Y > 0.004f) // a plain click changes nothing
         {
-            var mask = source.Mask?.Clone() ?? ObjectMask.For(source, 255);
+            var mask = source.Mask?.Clone() ?? ObjectMask.For(source, _cutRemoves ? (byte)255 : (byte)0);
             float cellX = source.Width / mask.Width, cellY = source.Height / mask.Height;
             for (var y = 0; y < mask.Height; y++)
             {
@@ -156,7 +192,10 @@ public partial class CarView
                 {
                     var left = x * cellX - source.Width / 2;
                     var inside = inY * Math.Clamp((MathF.Min(left + cellX, high.X) - MathF.Max(left, low.X)) / cellX, 0, 1);
-                    mask.Data[y * mask.Width + x] = (byte)(mask.Data[y * mask.Width + x] * (_cutRemoves ? 1 - inside : inside) + 0.5f);
+                    ref var value = ref mask.Data[y * mask.Width + x];
+                    value = _cutRemoves
+                        ? Math.Min(value, (byte)((1 - inside) * 255 + 0.5f))
+                        : Math.Max(value, (byte)(inside * 255 + 0.5f));
                 }
             }
             next = source with { Mask = mask };
@@ -173,7 +212,21 @@ public partial class CarView
         _maskBefore = null;
         _boxFrom = null;
         _strokeMasks.Clear();
+        _redraw = true;
         if (!_maskChanged) return;
+        // The other half of a linked pair is cut the same way.
+        foreach (var (layer, old) in before)
+        {
+            var touched = Enumerable.Range(0, layer.Objects.Count).Where(i => i < old.Count && layer.Objects[i].Mask != old[i].Mask).ToList();
+            var synced = false;
+            foreach (var i in touched)
+            {
+                if (layer.Objects[i].Loose || PartnerOf(layer.Objects, i) is var j && (j < 0 || touched.Contains(j))) continue;
+                SyncPair(layer.Objects, i);
+                synced = true;
+            }
+            if (synced) _session.Refresh(layer);
+        }
         _session.CommitObjects(before, ToolName(_tool));
         _changedSinceAutosave = true;
     }

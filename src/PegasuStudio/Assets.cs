@@ -427,7 +427,10 @@ public static class AssetLibrary
             .Select(p => Path.GetRelativePath(root, p).Replace('\\', '/'))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase);
 
-    public static List<string> List() => Under(Folder).Concat(Under(Temporary).Select(p => Imported + p)).ToList();
+    // Folders starting with a dot hold the program's own pictures (written texts) and are not listed.
+    public static List<string> List() => Under(Folder).Concat(Under(Temporary).Where(p => !p.StartsWith('.')).Select(p => Imported + p)).ToList();
+
+    public static void Put(Picture picture) { lock (Loaded) Loaded[picture.Id] = picture; }
 
     public static string PathOf(string id) => Path.Combine(IsImported(id) ? Temporary : Folder,
         (IsImported(id) ? id[Imported.Length..] : id).Replace('/', Path.DirectorySeparatorChar));

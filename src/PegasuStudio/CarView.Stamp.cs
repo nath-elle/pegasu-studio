@@ -15,6 +15,10 @@ public partial class CarView
     private readonly TextBlock _stampSizeText = new(), _stampStretchText = new(), _stampOpacityText = new(), _stampAngleText = new();
     private readonly WrapPanel _stampToggles = new();
     private bool _fillingStamp;
+    private Slider _stampBend = null!;
+    private readonly TextBlock _stampBendText = new();
+    private float _bend;                     // curve of the next stamp, in degrees
+    private bool _fromCamera;                // next stamp projected from the camera
 
     private void SetupStamp()
     {
@@ -74,9 +78,11 @@ public partial class CarView
         Row(_stampStretchText, _stampStretch, () => { if (Adjusting) Edit(d => d with { Width = (float)(d.Height * RatioOf(d)) }, true); else _aspect = 1; });
         Row(_stampOpacityText, _stampOpacity, null);
         Row(_stampAngleText, _stampAngle, () => { if (Adjusting) Edit(d => d with { Angle = 0 }, true); else _angle = 0; });
+        _stampBend = Make(-360, 360, v => SetBend((float)(Math.Round(v / 5) * 5)));
+        Row(_stampBendText, _stampBend, () => SetBend(0));
     }
 
-    private double RatioOf(Decal decal) => decal.Shape == Tool.Image && decal.Asset != null && AssetLibrary.Get(decal.Asset) is { } picture
+    private double RatioOf(Decal decal) => decal.Shape == Tool.Image && PictureOf(decal.Asset, decal.Bend, 512) is { } picture
         ? picture.Aspect : decal.Shape == Tool.Rectangle ? 1.6 : 1;
 
     private void FillStamp()
@@ -94,7 +100,12 @@ public partial class CarView
         _stampStretch.Value = Math.Clamp(Math.Log10(Math.Max(0.01, stretch)), -1, 1);
         _stampOpacity.Value = opacity;
         _stampAngle.Value = degrees;
+        var bend = decal?.Bend ?? _bend;
+        _stampBend.Value = bend;
         _fillingStamp = false;
+        var curves = decal != null ? decal.Shape == Tool.Image : _tool == Tool.Image;
+        _stampBendText.Visibility = ((FrameworkElement)_stampBend.Parent).Visibility = curves ? Visibility.Visible : Visibility.Collapsed;
+        _stampBendText.Text = L.T($"Curvar: {bend:0}°", $"Curve: {bend:0}°");
 
         _stampSizeText.Text = L.T($"Tamanho: {height * 100:0.0} cm", $"Size: {height * 100:0.0} cm");
         _stampStretchText.Text = L.T($"Esticar: {stretch * 100:0}%", $"Stretch: {stretch * 100:0}%");
@@ -117,6 +128,11 @@ public partial class CarView
         _stampToggles.Children.Add(Ui.Button(L.T("Reto", "Level"), () => { _straight = !_straight; DrawOptions(); FillStamp(); }, _straight,
             L.T("Alinhada com o horizonte e o carro", "Level with the horizon and the car")));
 
+        if (decal == null)
+            _stampToggles.Children.Add(Ui.Button(L.T("Pela câmera", "From camera"), () => { _fromCamera = !_fromCamera; FillStamp(); }, _fromCamera,
+                L.T("Desligado, a estampa acompanha a superfície. Ligado, ela é projetada como você a vê na tela.",
+                    "Off, the stamp follows the surface. On, it is projected the way you see it on screen.")));
+
         var front = decal?.Front ?? Settings.Current.FrontOnly;
         _stampToggles.Children.Add(Ui.Button(L.T("Não atravessar", "Front only"), () =>
         {
@@ -135,7 +151,7 @@ public partial class CarView
         Tint(0, L.T("Original", "Original"), L.T("Cores da própria imagem", "The picture's own colours"));
         Tint(1, L.T("Tingir", "Tint"), L.T("Multiplica a imagem pela cor atual: o branco vira a cor, o preto continua preto",
             "Multiplies by the current colour: white takes it, black stays black"));
-        Tint(2, L.T("Chapada", "Solid"), L.T("Pinta toda a imagem com a cor atual, mantendo o formato",
-            "Paints the whole picture with the current colour, keeping its shape"));
+        Tint(2, L.T("Recolorir", "Recolour"), L.T("Troca todas as cores da imagem pela cor atual, mantendo o formato",
+            "Replaces every colour of the picture with the current one, keeping its shape"));
     }
 }

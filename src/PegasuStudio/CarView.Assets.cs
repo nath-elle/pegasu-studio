@@ -201,6 +201,7 @@ public partial class CarView
         }
         _picture = picture;
         _asset = id;
+        _bend = 0;
         if (_size < 0.2) _size = 0.35; // brush sizes are too small for a sticker
         SetTool(Tool.Image);
     }

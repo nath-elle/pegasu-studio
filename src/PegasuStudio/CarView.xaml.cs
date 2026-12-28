@@ -23,7 +23,7 @@ public partial class CarView : UserControl
     private float _yaw = 0.7f, _pitch = 0.25f, _distance = 7, _fov = 35;
     private Vector3 _target = new(0, 0.55f, 0);
     private Point _last, _down;
-    private bool _free, _moving, _firstPerson = true, _bare, _showFps = true;
+    private bool _free, _moving, _firstPerson, _bare, _showFps = true;
     private bool _redraw = true;
     private int _frames;
     private TimeSpan _lastFrame, _fpsSince;

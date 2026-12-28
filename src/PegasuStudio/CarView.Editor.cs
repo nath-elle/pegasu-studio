@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -317,6 +318,7 @@ public partial class CarView
     private void DrawOptions()
     {
         Options.Children.Clear();
+        Stage.Cursor = _tool == Tool.Cut && _cutBox ? Cursors.Cross : null;
         _sizeSlider = null;
         _sizeText = null;
         Options.Children.Add(Ui.Group(ToolName(_tool).ToUpperInvariant()));
@@ -361,6 +363,14 @@ public partial class CarView
             else if (_isolate) parts.Add(Ui.Label(L.T("  clique numa peça", "  click a part")));
             Options.Children.Add(Ui.Group(L.T("Peças", "Parts"), parts.ToArray()));
         }
+        if (_tool == Tool.Transform || IsStamp(_tool))
+            Options.Children.Add(Ui.Group("", Ui.Button(L.T("Ver além do carro", "See beyond the car"), () =>
+            {
+                Settings.Current.ShowBeyond = !Settings.Current.ShowBeyond;
+                Settings.Current.Save();
+                _redraw = true;
+                DrawOptions();
+            }, Settings.Current.ShowBeyond, L.T("Mostra a imagem inteira por cima, inclusive o que passa da lataria", "Shows the whole picture, past the bodywork too"))));
         if (_tool == Tool.Transform)
             Options.Children.Add(Ui.Group("", Ui.Button(L.T("Alinhar", "Align"), ToggleSnap, Settings.Current.Snap,
                 L.T("Ligado: ao mover, encaixa na altura e no eixo de outras estampas e no meio do carro; ao girar, encaixa de 45° em 45°.",
@@ -472,8 +482,29 @@ public partial class CarView
 
     private void TogglePart(GpuMesh mesh)
     {
-        if (!_chosen.Remove(mesh)) _chosen.Add(mesh);
+        if (!_chosen.Remove(mesh))
+        {
+            _chosen.Add(mesh);
+            Warm(mesh.Diffuse);
+        }
         PartsChanged();
+    }
+
+    private readonly HashSet<string> _warming = new(StringComparer.OrdinalIgnoreCase);
+
+    // Gets the texture of a chosen part ready in the background, so the first stroke does not wait for it.
+    private async void Warm(string? name)
+    {
+        if (name == null || _session.Documents.ContainsKey(name) || _unsupported.Contains(name) || !_warming.Add(name)) return;
+        var session = _session;
+        var size = Settings.Current.TextureSize;
+        try
+        {
+            var doc = await Task.Run(() => CreateDocument(name, 0, 0));
+            if (doc != null && session == _session && size == Settings.Current.TextureSize) session.Documents.TryAdd(name, doc);
+        }
+        catch (Exception e) { App.Log(e); }
+        finally { _warming.Remove(name); }
     }
 
     private void ClearParts()
@@ -568,6 +599,7 @@ public partial class CarView
         _color = color;
         if (!fromWheel) _wheel.Show(color);
         _swatch.Background = new SolidColorBrush(color);
+        WordsColour(color);
         _hex.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
         if (!remember) return;
         _recent.Remove(color);
@@ -670,6 +702,21 @@ public partial class CarView
             {
                 var decal = layer.Objects[o];
                 var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(30, 0, 0, 0) };
+                if (PartnerOf(layer.Objects, o) >= 0)
+                {
+                    var (of, at) = (layer, o);
+                    var chain = new Border
+                    {
+                        Background = Brushes.Transparent, Cursor = Cursors.Hand, Margin = new Thickness(-18, 0, 4, 0), Width = 14,
+                        Child = Ui.Shape(decal.Loose ? "M9,7 L6,7 A5,5 0 0 0 6,17 L9,17 M15,7 L18,7 A5,5 0 0 1 18,17 L15,17"
+                            : "M10,7 L6,7 A5,5 0 0 0 6,17 L10,17 M14,7 L18,7 A5,5 0 0 1 18,17 L14,17 M8,12 L16,12",
+                            Ui.Brush(decal.Loose ? "#5C6F86" : "#39E05A"), 13),
+                        ToolTip = decal.Loose ? L.T("Separados: clique para vincular os dois lados", "Unlinked: click to link both sides")
+                            : L.T("Vinculados: clique para mexer em cada um sozinho", "Linked: click to move each on its own")
+                    };
+                    chain.PreviewMouseLeftButtonDown += (_, e) => { e.Handled = true; Dispatcher.BeginInvoke(() => ToggleLink(of, at)); };
+                    line.Children.Add(chain);
+                }
                 var tint = decal.Shape == Tool.Image ? Color.FromRgb(185, 205, 228)
                     : Color.FromRgb((byte)(decal.Color >> 16), (byte)(decal.Color >> 8), (byte)decal.Color);
                 line.Children.Add(Ui.Shape(Ui.Icon(decal.Shape), new SolidColorBrush(tint), 13));

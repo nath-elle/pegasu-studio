@@ -109,7 +109,12 @@ public partial class CarView
         var side = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY));
         var cameraUp = Vector3.Cross(side, forward);
         var reference = cameraUp;
-        if (_straight && IsStamp(_tool))
+        if (_fromCamera && IsStamp(_tool))
+        {
+            normal = -forward; // projected along the line of sight, flat as it looks on screen
+            if (_straight) reference = Vector3.UnitY;
+        }
+        else if (_straight && IsStamp(_tool))
         {
             // On the sides, upright means towards the sky. On roof and hood, along the car or across it,
             // whichever is closest to the way the viewer looks.
@@ -156,22 +161,34 @@ public partial class CarView
         {
             var meshes = group.ToList();
             if (!_session.Documents.ContainsKey(group.Key)
-                && !meshes.Any(m => segments.Any(s => Near(m.Mesh, s.Low, s.High, s.Stamp)))) continue;
+                && !meshes.Any(m => segments.Any(s => Near(m, s.Low, s.High, s.Stamp,
+                    _session.FrontOnly ? _session.ShieldOf(s) : null)))) continue;
             if (DocumentFor(group.Key) is { } doc) yield return (doc, meshes);
         }
     }
 
-    // Avoids preparing textures of parts that only have a bounding box in range.
-    private static bool Near(Kn5Mesh mesh, Vector3 low, Vector3 high, in Stamp stamp)
+    // Avoids preparing textures of parts that only have a bounding box in range, or are covered.
+    private static bool Near(GpuMesh gpu, Vector3 low, Vector3 high, in Stamp stamp, Shield? shield)
     {
-        for (var i = 0; i + 2 < mesh.Indices.Length; i += 3)
+        static bool Apart(Vector3 aLow, Vector3 aHigh, Vector3 bLow, Vector3 bHigh) =>
+            aHigh.X < bLow.X || aLow.X > bHigh.X || aHigh.Y < bLow.Y || aLow.Y > bHigh.Y || aHigh.Z < bLow.Z || aLow.Z > bHigh.Z;
+        var mesh = gpu.Mesh;
+        foreach (var chunk in gpu.Chunks)
         {
-            Vector3 a = mesh.Positions[mesh.Indices[i]], b = mesh.Positions[mesh.Indices[i + 1]], c = mesh.Positions[mesh.Indices[i + 2]];
-            var min = Vector3.Min(a, Vector3.Min(b, c));
-            var max = Vector3.Max(a, Vector3.Max(b, c));
-            if (max.X < low.X || min.X > high.X || max.Y < low.Y || min.Y > high.Y || max.Z < low.Z || min.Z > high.Z) continue;
-            var radius = (max - min).Length();
-            if (MathF.Abs(Vector3.Dot((a + b + c) / 3 - stamp.Center, stamp.Normal)) <= stamp.Depth + radius) return true;
+            if (Apart(chunk.Min, chunk.Max, low, high)) continue;
+            for (var i = chunk.Start; i < chunk.End; i += 3)
+            {
+                int ia = mesh.Indices[i], ib = mesh.Indices[i + 1], ic = mesh.Indices[i + 2];
+                Vector3 a = mesh.Positions[ia], b = mesh.Positions[ib], c = mesh.Positions[ic];
+                var min = Vector3.Min(a, Vector3.Min(b, c));
+                var max = Vector3.Max(a, Vector3.Max(b, c));
+                if (Apart(min, max, low, high)) continue;
+                if (Vector3.Dot(Vector3.Normalize(mesh.Normals[ia] + mesh.Normals[ib] + mesh.Normals[ic]), stamp.Normal) < 0.15f) continue;
+                var middle = (a + b + c) / 3;
+                if (MathF.Abs(Vector3.Dot(middle - stamp.Center, stamp.Normal)) > stamp.Depth + (max - min).Length()) continue;
+                if (shield != null && shield.Hidden(a) && shield.Hidden(b) && shield.Hidden(c) && shield.Hidden(middle)) continue;
+                return true;
+            }
         }
         return false;
     }
@@ -356,7 +373,7 @@ public partial class CarView
     private void Drag(object sender, MouseEventArgs e)
     {
         var p = e.GetPosition(Stage);
-        if (_painting) { PaintMove(p); return; }
+        if (_painting) { if (_boxFrom != null) BoxTo(p); else PaintMove(p); return; }
         if (_dragging) { DragObject(p); return; }
         if (!Stage.IsMouseCaptured) { Hover(p); return; }
         var delta = p - _last;

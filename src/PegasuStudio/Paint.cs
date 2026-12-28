@@ -56,6 +56,13 @@ public sealed record Decal
     public IReadOnlyList<int>? Parts { get; init; } // only these parts of the car
     public bool Front { get; init; }             // skips what is covered by other surfaces
     public ObjectMask? Mask { get; init; }       // which parts of the object show
+    public float Bend { get; init; }             // degrees the picture is curved into an arc
+    public string? Text { get; init; }           // how a written text was made, to change it later
+    public bool Camera { get; init; }            // projected the way the camera saw it
+    public string? Pair { get; init; }           // shared by an object and its copy on the other side
+    public bool Loose { get; init; }             // the pair exists but each half moves alone
+    public bool Reversed { get; init; }          // the pair is a true mirror image
+    public bool Follow { get; init; }            // the tilt is mirrored too, following the car
 
     public Stamp ToStamp()
     {
@@ -471,15 +478,27 @@ public sealed class PaintSession
     /// <summary>The brush leaves covered surfaces alone.</summary>
     public bool FrontOnly;
 
-    private readonly Dictionary<Segment, Shield> _shields = new();
+    // Building one is costly, so a shield covers a generous area and serves the steps that follow.
+    private readonly List<(Shield Shield, Vector3 Center, Vector3 Normal, float Half, float Depth)> _shields = new();
 
-    private Shield ShieldOf(in Segment segment)
+    internal Shield ShieldOf(in Segment segment)
     {
-        if (_shields.TryGetValue(segment, out var shield)) return shield;
         var s = segment.Stamp;
+        var middle = (segment.From + s.Center) / 2;
         var half = MathF.Max(s.HalfWidth, s.HalfHeight) + Vector3.Distance(segment.From, s.Center) / 2;
-        return _shields[segment] = Shield.Build(Occluders?.Invoke() ?? Array.Empty<GpuMesh>(), (segment.From + s.Center) / 2,
-            s.Normal, s.Right, s.Up, half, s.Depth);
+        for (var i = _shields.Count - 1; i >= 0; i--)
+        {
+            var k = _shields[i];
+            if (Vector3.Dot(k.Normal, s.Normal) < 0.98f) continue;
+            var away = middle - k.Center;
+            var off = Vector3.Dot(away, k.Normal);
+            if ((away - k.Normal * off).Length() + half <= k.Half && MathF.Abs(off) + s.Depth <= k.Depth) return k.Shield;
+        }
+        float wide = MathF.Max(half * 2, 0.3f), deep = s.Depth + 0.15f;
+        var shield = Shield.Build(Occluders?.Invoke() ?? Array.Empty<GpuMesh>(), middle, s.Normal, s.Right, s.Up, wide, deep);
+        if (_shields.Count >= 24) _shields.RemoveAt(0);
+        _shields.Add((shield, middle, s.Normal, wide, deep));
+        return shield;
     }
 
     // ---------- painting ----------
@@ -518,6 +537,8 @@ public sealed class PaintSession
         _stroke.TryGetValue((doc, onTop), out var touched);
         var current = -1;
         (byte[] Before, byte[] Mask) store = default;
+        var shields = FrontOnly ? segments.Select(s => ShieldOf(s)).ToArray() : null;
+        var most = (byte)(opacity * 255 + 0.5f);
 
         static bool Apart(Vector3 aLow, Vector3 aHigh, Vector3 bLow, Vector3 bHigh) =>
             aHigh.X < bLow.X || aLow.X > bHigh.X || aHigh.Y < bLow.Y || aLow.Y > bHigh.Y || aHigh.Z < bLow.Z || aLow.Z > bHigh.Z;
@@ -584,6 +605,11 @@ public sealed class PaintSession
                             var wb = ((c.X - px) * (a.Y - py) - (a.X - px) * (c.Y - py)) / area;
                             var wc = 1 - wa - wb;
                             if (wa < ea || wb < eb || wc < ec) continue;
+                            int tx = PaintDocument.Wrap(x, width), ty = PaintDocument.Wrap(y, height);
+                            var index = ty / tile * columns + tx / tile;
+                            var local = ty % tile * tile + tx % tile;
+                            // Steps overlap: a texel this stroke already covered fully needs no more work.
+                            if (index == current && store.Mask[local] >= most) continue;
                             var point = pa * wa + pb * wb + pc * wc;
                             var cover = 0f;
                             foreach (var k in near)
@@ -592,7 +618,7 @@ public sealed class PaintSession
                                 var s = segment.Stamp;
                                 segment.DistanceTo(point, out var d);
                                 if (MathF.Abs(Vector3.Dot(d, s.Normal)) > s.Depth) continue;
-                                if (FrontOnly && ShieldOf(segment).Hidden(point)) continue;
+                                if (shields != null && shields[k].Hidden(point)) continue;
                                 var distance = s.Distance(Vector3.Dot(d, s.Right), Vector3.Dot(d, s.Up));
                                 var here = MathF.Min(0.5f - distance / texel, 1);
                                 var soft = (1 - hardness) * MathF.Min(s.HalfWidth, s.HalfHeight);
@@ -604,8 +630,6 @@ public sealed class PaintSession
                             var value = (byte)(cover * opacity * 255 + 0.5f);
                             if (value == 0) continue;
 
-                            int tx = PaintDocument.Wrap(x, width), ty = PaintDocument.Wrap(y, height);
-                            var index = ty / tile * columns + tx / tile;
                             if (index != current)
                             {
                                 target ??= DataOf(buffers, doc);
@@ -614,7 +638,6 @@ public sealed class PaintSession
                                     touched.Tiles[index] = store = (Snapshot(target, doc, index), new byte[tile * tile]);
                                 current = index;
                             }
-                            var local = ty % tile * tile + tx % tile;
                             if (value <= store.Mask[local]) continue;
                             store.Mask[local] = value;
                             Over(target!, (ty * width + tx) * 4, store.Before, local * 4, color, value / 255f, erase);

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Windows.Controls;
 
 namespace PegasuStudio;
 
@@ -21,12 +22,13 @@ public partial class CarView
         });
     }
 
-    /// <param name="reversed">A true mirror image. Otherwise texts and logos stay readable.</param>
-    private Decal Mirrored(Decal decal, bool reversed)
+    // The copy for the other side. Unless it is a true mirror image, texts and logos stay readable and,
+    // by default, look the same from their side: same tilt.
+    private Decal Mirrored(Decal decal)
     {
         var image = decal.Shape == Tool.Image;
         var mask = decal.Mask;
-        if (mask != null && (reversed || !image))
+        if (mask != null && (decal.Reversed || !image))
         {
             var data = new byte[mask.Data.Length];
             for (var y = 0; y < mask.Height; y++)
@@ -36,9 +38,67 @@ public partial class CarView
         }
         return decal with
         {
-            Center = Across(decal.Center), Normal = Across(decal.Normal), Up = Across(decal.Up), Angle = -decal.Angle,
-            Flip = image && reversed ? !decal.Flip : decal.Flip, Mask = mask, Parts = Counterparts(decal.Parts)
+            Center = Across(decal.Center), Normal = Across(decal.Normal), Up = Across(decal.Up),
+            Angle = !image || decal.Reversed || decal.Follow ? -decal.Angle : decal.Angle,
+            Flip = image && decal.Reversed ? !decal.Flip : decal.Flip, Mask = mask, Parts = Counterparts(decal.Parts)
         };
+    }
+
+    private static int PartnerOf(IReadOnlyList<Decal> list, int index)
+    {
+        if (list[index].Pair is not { } pair) return -1;
+        for (var i = 0; i < list.Count; i++)
+            if (i != index && list[i].Pair == pair) return i;
+        return -1;
+    }
+
+    // The other half of a linked pair follows this one.
+    private void SyncPair(List<Decal> list, int index)
+    {
+        if (list[index].Loose || PartnerOf(list, index) is not (>= 0 and var other)) return;
+        list[other] = Mirrored(list[index]) with { Name = list[index].Name };
+    }
+
+    // Links or unlinks a pair; linking again brings the other half to this one.
+    private void ToggleLink(Layer layer, int index)
+    {
+        CommitDraft();
+        if (!_session.Layers.Contains(layer) || index >= layer.Objects.Count) return;
+        var list = layer.Objects.ToList();
+        var other = PartnerOf(list, index);
+        if (other < 0) return;
+        var loose = !list[index].Loose;
+        list[index] = list[index] with { Loose = loose };
+        list[other] = list[other] with { Loose = loose };
+        SyncPair(list, index);
+        _session.SetObjects(layer, list, loose ? L.T("Separar o par", "Unlink the pair") : L.T("Juntar o par", "Link the pair"));
+        _changedSinceAutosave = _redraw = true;
+        FillLayers();
+        FillAdjust();
+    }
+
+    // Changes how a pair relates: same tilt, or tilt that follows the car.
+    private void ToggleFollow()
+    {
+        if (SelectedDecal is { } d) Edit(o => o with { Follow = !d.Follow }, true);
+    }
+
+    private readonly WrapPanel _pairRow = new();
+
+    private void FillPair(Decal? decal)
+    {
+        _pairRow.Children.Clear();
+        _editText.Visibility = decal?.Text != null ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+        _editText.Children.Clear();
+        if (decal?.Text != null) _editText.Children.Add(Ui.Button(L.T("Editar texto", "Edit text"), OpenWords, true));
+        if (decal == null || !Selected || PartnerOf(_selectedLayer!.Objects, _selectedIndex) < 0) return;
+        _pairRow.Children.Add(Ui.Button(decal.Loose ? L.T("Separados", "Unlinked") : L.T("Vinculados", "Linked"),
+            () => ToggleLink(_selectedLayer!, _selectedIndex), !decal.Loose,
+            L.T("Vinculados: mover, redimensionar, recortar e apagar vale para os dois lados", "Linked: changes apply to both sides")));
+        if (decal.Shape == Tool.Image && !decal.Reversed && !decal.Loose)
+            _pairRow.Children.Add(Ui.Button(decal.Follow ? L.T("Inclina com o carro", "Tilt follows car") : L.T("Mesma inclinação", "Same tilt"),
+                ToggleFollow, false, L.T("Como o outro lado inclina: igual a este, ou espelhado para acompanhar as linhas do carro",
+                    "How the other side tilts: like this one, or mirrored to follow the lines of the car")));
     }
 
     // The parts on the other side that match the chosen ones.
@@ -59,8 +119,11 @@ public partial class CarView
     {
         CommitDraft();
         if (SelectedDecal is not { } d) return;
-        _session.SetObjects(_selectedLayer!, _selectedLayer!.Objects.Append(Mirrored(d, reversed)),
-            L.T("Copiar para o outro lado", "Copy to the other side"));
+        var list = _selectedLayer!.Objects.ToList();
+        var mine = d with { Pair = Guid.NewGuid().ToString("N"), Loose = false, Reversed = reversed };
+        list[_selectedIndex] = mine;
+        list.Add(Mirrored(mine));
+        _session.SetObjects(_selectedLayer, list, L.T("Copiar para o outro lado", "Copy to the other side"));
         _changedSinceAutosave = _redraw = true;
         FillLayers();
         FillAdjust();

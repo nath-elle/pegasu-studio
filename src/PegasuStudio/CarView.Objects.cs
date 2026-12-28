@@ -92,12 +92,19 @@ public partial class CarView
             Width = stamp.HalfWidth * 2,
             Height = stamp.HalfHeight * 2,
             Parts = _isolate ? _chosen.Select(m => _renderer!.Meshes.IndexOf(m)).ToArray() : null,
-            Front = Settings.Current.FrontOnly
+            Front = Settings.Current.FrontOnly,
+            Bend = _tool == Tool.Image ? _bend : 0,
+            Text = _tool == Tool.Image && _asset != null ? _texts.GetValueOrDefault(_asset) : null,
+            Camera = _fromCamera
         };
+        if (decal.Text != null) decal = decal with { Name = TextName(decal.Text) };
         var placed = new List<Decal> { decal };
         // Something in the middle of the car would only land on top of itself.
         if (_mirror && (MathF.Abs(decal.Center.X) > decal.Width / 4 || MathF.Abs(decal.Normal.X) > 0.5f))
-            placed.Add(Mirrored(decal, _mirrorReversed));
+        {
+            placed[0] = decal = decal with { Pair = Guid.NewGuid().ToString("N"), Reversed = _mirrorReversed };
+            placed.Add(Mirrored(decal));
+        }
         // Above paint that already covers this spot, the object needs a layer of its own.
         if (_shapeLayer || _session.CoversTopPaint(_session.ActiveLayer, decal))
         {
@@ -119,13 +126,14 @@ public partial class CarView
     {
         if (_renderer == null) yield break;
         Picture? picture = null;
-        if (decal.Shape == Tool.Image && (decal.Asset == null || (picture = AssetLibrary.Get(decal.Asset)) == null)) yield break;
+        if (decal.Shape == Tool.Image && (picture = PictureOf(decal.Asset, decal.Bend)) == null) yield break;
         var stamp = decal.ToStamp();
         var low = stamp.Center - new Vector3(stamp.Reach);
         var high = stamp.Center + new Vector3(stamp.Reach);
         var meshes = decal.Parts != null
             ? decal.Parts.Where(i => i >= 0 && i < _renderer.Meshes.Count).Select(i => _renderer.Meshes[i])
             : _renderer.Meshes.Where(Paintable);
+        Shield? shield = null;
         var groups = meshes.Where(m => m.Diffuse != null
                 && m.Max.X >= low.X && m.Min.X <= high.X && m.Max.Y >= low.Y && m.Min.Y <= high.Y
                 && m.Max.Z >= low.Z && m.Min.Z <= high.Z)
@@ -133,7 +141,11 @@ public partial class CarView
         foreach (var group in groups)
         {
             var list = group.ToList();
-            if (!_session.Documents.ContainsKey(group.Key) && !list.Any(m => Near(m.Mesh, low, high, stamp))) continue;
+            if (!_session.Documents.ContainsKey(group.Key))
+            {
+                if (decal.Front) shield ??= Shield.Build(_renderer.Meshes, stamp.Center, stamp.Normal, stamp.Right, stamp.Up, stamp.Reach, stamp.Depth);
+                if (!list.Any(m => Near(m, low, high, stamp, shield))) continue;
+            }
             if (DocumentFor(group.Key) is { } doc) yield return new DecalTarget(doc, list, picture);
         }
     }
@@ -173,6 +185,7 @@ public partial class CarView
         _selectedIndex = index;
         _session.Active = _session.Layers.IndexOf(layer);
         _redraw = true;
+        LoadWords();
         FillLayers();
         FillAdjust();
         ShowAdjust(true);
@@ -257,6 +270,7 @@ public partial class CarView
         bool Under(GpuMesh m) => current.Parts == null ? Paintable(m) : current.Parts.Contains(_renderer!.Meshes.IndexOf(m));
         if (Raycast(at, Under) is not { } hit) return;
         var (normal, cameraUp) = SurfaceFrame(hit);
+        if (current.Camera) normal = current.Normal;
         var up = current.Up - normal * Vector3.Dot(current.Up, normal);
         up = up.LengthSquared() < 0.01f ? cameraUp : Vector3.Normalize(up);
         var offset = _grab - normal * Vector3.Dot(_grab, normal);
@@ -281,6 +295,7 @@ public partial class CarView
         }
         var list = _selectedLayer.Objects.ToList();
         list[_selectedIndex] = draft;
+        SyncPair(list, _selectedIndex);
         _session.SetObjects(_selectedLayer, list, L.T("Ajustar ", "Adjust ") + draft.Name);
         _changedSinceAutosave = true;
         FillLayers();
@@ -325,9 +340,17 @@ public partial class CarView
         CommitDraft();
         if (SelectedDecal is not { } d) return;
         var right = Vector3.Normalize(Vector3.Cross(d.Up, d.Normal));
-        var copy = d with { Center = d.Center + (right - d.Up) * MathF.Min(0.05f, d.Width / 4) };
-        _session.SetObjects(_selectedLayer!, _selectedLayer!.Objects.Append(copy), L.T("Duplicar", "Duplicate"));
-        _selectedIndex = _selectedLayer.Objects.Count - 1;
+        var copy = d with { Center = d.Center + (right - d.Up) * MathF.Min(0.05f, d.Width / 4), Pair = null, Loose = false };
+        var list = _selectedLayer!.Objects.ToList();
+        if (PartnerOf(list, _selectedIndex) >= 0 && !d.Loose)
+        {
+            copy = copy with { Pair = Guid.NewGuid().ToString("N") };
+            list.Add(copy);
+            list.Add(Mirrored(copy));
+        }
+        else list.Add(copy);
+        _session.SetObjects(_selectedLayer!, list, L.T("Duplicar", "Duplicate"));
+        _selectedIndex = list.IndexOf(copy);
         _changedSinceAutosave = _redraw = true;
         FillLayers();
         FillAdjust();
@@ -338,7 +361,9 @@ public partial class CarView
         CommitDraft();
         if (!Selected) return;
         var list = _selectedLayer!.Objects.ToList();
+        var partner = list[_selectedIndex].Loose ? -1 : PartnerOf(list, _selectedIndex);
         list.RemoveAt(_selectedIndex);
+        if (partner >= 0) list.RemoveAt(partner > _selectedIndex ? partner - 1 : partner);
         _session.SetObjects(_selectedLayer, list, L.T("Apagar objeto", "Delete object"));
         _selectedLayer = null;
         _preview.Active = false;
@@ -434,6 +459,8 @@ public partial class CarView
         Buttons(_objectExtras, Ui.Button(L.T("Desselecionar (Esc)", "Deselect (Esc)"), Deselect),
             Ui.Button(L.T("Aplicar manualmente", "Apply by hand"), () => SetTool(Tool.Cut), false,
                 L.T("Escolha com pincel ou área o que fica da estampa (C)", "Choose with a brush or a rectangle what stays (C)")));
+        _objectExtras.Children.Add(Fresh(_pairRow));
+        _objectExtras.Children.Add(Fresh(_editText));
         _objectExtras.Children.Add(Ui.Label(L.T("Outro lado do carro", "Other side of the car")));
         Buttons(_objectExtras,
             Ui.Button(L.T("Copiar", "Copy"), () => CopyAcross(false), false, L.T("Texto e logo continuam legíveis", "Text and logos stay readable")),
@@ -481,6 +508,7 @@ public partial class CarView
         static string N(double v) => v.ToString("0.#", CultureInfo.CurrentCulture);
 
         var decal = Adjusting ? SelectedDecal : null;
+        FillPair(decal);
         var pending = decal == null && IsStamp(_tool);
         foreach (var element in _onlySelected) element.Visibility = decal != null ? Visibility.Visible : Visibility.Collapsed;
         _objectExtras.Visibility = decal != null ? Visibility.Visible : Visibility.Collapsed;

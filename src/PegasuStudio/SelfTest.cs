@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -402,13 +404,13 @@ public partial class CarView
             "covered surfaces are left alone");
     }
 
-    private void TextTest(Action<bool, string> check)
+    private async Task TextTest(Action<bool, string> check)
     {
         _textTab = true;
         DrawAssetsPanel();
         SetColor(Color.FromRgb(255, 255, 255), false);
         _words.Text = "PEGASU 7";
-        UseText();
+        await UseText();
         check(_tool == Tool.Image && _picture != null && _picture.Width > 1500 && FontList().Count > 5,
             $"text becomes a large stamp ({_picture?.Width} x {_picture?.Height})");
         _textTab = false;
@@ -417,6 +419,91 @@ public partial class CarView
         check(_assetGrid.Children.Count >= ShapeTools.Length && Folders()[0] == "~", "shapes and folders listed");
         _folderShown = null;
         SetTool(Tool.Brush);
+    }
+
+    private async Task NewTest(Point centre, Action<bool, string> check)
+    {
+        check(!_firstPerson, "third person camera by default");
+        DrawOptions();
+        UpdateLayout();
+        check(Options.ActualHeight <= OptionsScroll.ActualHeight + 0.5, $"options bar not cut ({Options.ActualHeight:0} in {OptionsScroll.ActualHeight:0})");
+        var start = _session.Position;
+        var at = centre + new System.Windows.Vector(-90, -50);
+        List<Decal> Objects() => _session.ActiveLayer.Objects;
+
+        // A linked pair changes together; unlinked, each half is alone.
+        _mirror = true;
+        SetTool(Tool.Square);
+        SetSize(0.3);
+        PaintDown(at);
+        _mirror = false;
+        var count = Objects().Count;
+        check(count >= 2 && Objects()[count - 1].Pair == Objects()[count - 2].Pair && Objects()[count - 1].Pair != null, "mirrored objects are linked");
+        SetTool(Tool.Transform);
+        Select(_session.ActiveLayer, count - 2);
+        Edit(d => d with { Width = 0.4f }, true);
+        check(Objects()[count - 1].Width == 0.4f, "linked copy follows");
+        ToggleLink(_session.ActiveLayer, count - 2);
+        Select(_session.ActiveLayer, count - 2);
+        Edit(d => d with { Width = 0.5f }, true);
+        check(Objects()[count - 1].Width == 0.4f, "unlinked copy stays");
+
+        // Two rectangles kept add up, on an object and on its copy.
+        ToggleLink(_session.ActiveLayer, count - 2);
+        Select(_session.ActiveLayer, count - 2);
+        _cutBox = true;
+        _cutRemoves = false;
+        SetTool(Tool.Cut);
+        float Kept() => Objects()[count - 2].Mask is { } m ? m.Data.Count(v => v > 127) / (float)m.Data.Length : 1;
+        void DragBox(double x, double y, double toX, double toY)
+        {
+            var middle = ToScreen(Objects()[count - 2].Center)!.Value;
+            PaintDown(middle + new System.Windows.Vector(x, y));
+            BoxTo(middle + new System.Windows.Vector(toX, toY));
+            PaintUp();
+        }
+        DragBox(-25, -20, -3, 20);
+        var first = Kept();
+        check(first > 0.01f && first < 0.9f, $"first rectangle keeps a part ({first:0.00})");
+        DragBox(3, -20, 25, 20);
+        check(Kept() > first * 1.4f, $"second rectangle adds ({Kept():0.00})");
+        check(Objects()[count - 1].Mask != null, "copy is cut too");
+        FinishCut();
+        _cutBox = false;
+
+        // Curving keeps the picture and widens or heightens its box.
+        _textTab = true;
+        DrawAssetsPanel();
+        _words.Text = "CURVA";
+        await UseText();
+        var flat = _picture!.Aspect;
+        SetBend(120);
+        check(_picture!.Aspect < flat * 0.9f, $"curved picture ({flat:0.00} to {_picture.Aspect:0.00})");
+        _redraw = true;
+        await Task.Delay(300);
+        SetBend(0);
+
+        // A placed text can be changed afterwards.
+        PaintDown(centre);
+        SetTool(Tool.Transform);
+        Select(_session.ActiveLayer, Objects().Count - 1);
+        var placed = SelectedDecal!;
+        _words.Text = "CURVA MAIOR";
+        Restyle(_style with { Shadow = true, Outline = 0.1, ShadowBlur = 0.05 });
+        await Task.Delay(1500);
+        CommitDraft();
+        check(SelectedDecal!.Asset != placed.Asset && SelectedDecal.Width > placed.Width * 1.3f,
+            $"placed text changed ({placed.Width:0.00} to {SelectedDecal.Width:0.00})");
+        Settings.Current.ShowBeyond = true;
+        _redraw = true;
+        await Task.Delay(300);
+        check(Gizmo.Children.OfType<Image>().Any(), "whole picture shown over the car");
+        Settings.Current.ShowBeyond = false;
+        Deselect();
+        SetTool(Tool.Brush);
+        _textTab = false;
+        DrawAssetsPanel();
+        Change(s => s.GoTo(start));
     }
 
     internal async Task SelfTest(string folder, string log)
@@ -503,7 +590,8 @@ public partial class CarView
 
         await ObjectTest(folder, centre, Check);
         MirrorTest(centre, Check);
-        TextTest(Check);
+        await TextTest(Check);
+        await NewTest(centre, Check);
         var layers = _session.Layers.Count;
 
         _folderName.Text = "pegasu_selftest";
