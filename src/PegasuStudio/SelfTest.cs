@@ -303,7 +303,7 @@ public partial class CarView
         SetTool(Tool.Cut);
         _cutBox = true;
         check(PaintDown(left + new System.Windows.Vector(-0.05 * pixels, -0.05 * pixels)), "rectangle starts");
-        PaintMove(left + new System.Windows.Vector(0.05 * pixels, 0.05 * pixels));
+        BoxTo(left + new System.Windows.Vector(0.05 * pixels, 0.05 * pixels));
         PaintUp();
         FinishCut();
         _cutBox = false;
