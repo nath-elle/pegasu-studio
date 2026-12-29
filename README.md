@@ -77,6 +77,14 @@ Bibliotecas: Vortice.Windows (MIT).
 - Curvar estampas, projetar "Pela câmera" e "Ver além do carro"
 - Câmera começa em 3ª pessoa; "Chapada" agora se chama "Recolorir"; barra superior sem corte
 
+## Versão 0.6.5
+- Balde de tinta (tecla G): tingir ou recolorir a peça clicada
+- Brilho, contraste, saturação e nitidez nas estampas
+- "Traço editável": o traço do pincel vira um objeto
+- Arquivo → Começar de uma pintura em branco
+- Pinturas pequenas (pinças) não voltam à cor antiga de longe; alinhamento à câmera sem cortes
+- Botões renomeados e reorganizados
+
 ## Baixar o programa
 Aba **Actions** → execução mais recente com ✓ → **Artifacts** → `PEGASU-Studio-win64`.
 
