@@ -511,6 +511,7 @@ public partial class CarView
     private void ToolsTest(Point centre, Action<bool, string> check)
     {
         var start = _session.Position;
+        Change(s => s.GoTo(0)); // without the stickers of the earlier checks
         var hit = Raycast(centre, IsTarget)!.Value;
         Color Here() => _session.Documents[hit.Mesh.Diffuse!].Sample(hit.Uv);
         var purple = Color.FromRgb(120, 40, 200);
