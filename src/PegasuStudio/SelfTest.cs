@@ -426,7 +426,7 @@ public partial class CarView
         check(!_firstPerson, "third person camera by default");
         DrawOptions();
         UpdateLayout();
-        check(Options.ActualHeight <= OptionsScroll.ActualHeight + 0.5, $"options bar not cut ({Options.ActualHeight:0} in {OptionsScroll.ActualHeight:0})");
+        check(Options.DesiredSize.Height <= OptionsScroll.ActualHeight + 0.5, $"options bar not cut ({Options.DesiredSize.Height:0} in {OptionsScroll.ActualHeight:0})");
         var start = _session.Position;
         var at = centre + new System.Windows.Vector(-90, -50);
         List<Decal> Objects() => _session.ActiveLayer.Objects;
