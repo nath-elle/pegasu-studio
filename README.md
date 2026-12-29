@@ -101,6 +101,17 @@ Bibliotecas: Vortice.Windows (MIT).
 - **Linha (L):** arraste para traçar; Shift trava o ângulo; puxe o ponto do meio para curvar; Enter aplica.
 - **Grade e régua (H):** guias que flutuam sobre o carro, sem pintar nada (grade, terços ou régua; distância, giro e espelho).
 
+## Versão 0.7.1
+
+- **Gerar template de skin:** cria uma pasta nova (`pegasu_template`) com a lataria toda branca, sem nada da skin anterior.
+- Preview do pincel sem riscos brancos pela lataria.
+- Balde usa por padrão a mesma cor do pincel (Recolorir).
+- Cópia espelhada de imagem e texto mantém a mesma inclinação dos dois lados.
+- Opacidade da sombra do texto não mexe nas letras.
+- Quadrado também pode ser esticado.
+- Grade em pé e solta da lataria, com colunas, linhas e face (lado, frente, cima).
+- Texturas visíveis por fora usam sempre a resolução cheia.
+
 ## Baixar o programa
 Aba **Actions** → execução mais recente com ✓ → **Artifacts** → `PEGASU-Studio-win64`.
 

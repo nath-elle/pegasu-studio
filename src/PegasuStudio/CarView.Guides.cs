@@ -18,7 +18,7 @@ public partial class CarView
         public GuideKind Kind;
         public Vector3 Center, Normal, Up;
         public float Width = 0.8f, Height = 0.5f, Lift = 0.05f, Angle; // metres, radians
-        public int Cells = 8;                                           // squares across
+        public int Cells = 8, Rows = 5;                                 // divisions across and down
         public bool Mirrored;
     }
 
@@ -53,7 +53,7 @@ public partial class CarView
                 return true;
             }
         }
-        if (Raycast(at, Paintable) is not { } hit) return false;
+        if (Raycast(at, Paintable) is not { } hit) return _guides.Count > 0;
         var fresh = new Guide { Kind = _guideKind };
         Settle(fresh, hit);
         _guides.Add(fresh);
@@ -64,14 +64,23 @@ public partial class CarView
         return true;
     }
 
-    // Lays a guide over a spot, level with the car.
+    // Stands a guide upright beside a spot, facing the side, the front or the top: never tilted with the body.
     private void Settle(Guide g, in Hit hit)
     {
         var normal = Vector3.Dot(hit.Normal, Eye - hit.Point) < 0 ? -hit.Normal : hit.Normal;
-        var reference = MathF.Abs(normal.Y) < 0.8f ? Vector3.UnitY : Vector3.UnitZ;
+        var x = MathF.Abs(normal.X);
+        var y = MathF.Abs(normal.Y);
+        var z = MathF.Abs(normal.Z);
         g.Center = hit.Point;
+        Face(g, x >= y && x >= z ? new Vector3(MathF.Sign(normal.X), 0, 0)
+            : y >= z ? new Vector3(0, MathF.Sign(normal.Y), 0) : new Vector3(0, 0, MathF.Sign(normal.Z)));
+        g.Lift = 0.08f;
+    }
+
+    private static void Face(Guide g, Vector3 normal)
+    {
         g.Normal = normal;
-        g.Up = Vector3.Normalize(reference - normal * Vector3.Dot(reference, normal));
+        g.Up = MathF.Abs(normal.Y) > 0.5f ? Vector3.UnitZ : Vector3.UnitY;
     }
 
     private void GuideDrag(Point at)
@@ -79,7 +88,9 @@ public partial class CarView
         if (_guide == null) return;
         if (_guideDrag == 1)
         {
-            if (Raycast(at, Paintable) is { } hit) Settle(_guide, hit);
+            // Slides freely on its own flat plane.
+            var (moved, _, _) = GuideFrame(_guide);
+            if (OnPlane(at, moved, _guide.Normal) is { } spot) _guide.Center = spot - _guide.Normal * _guide.Lift;
         }
         else
         {
@@ -114,8 +125,24 @@ public partial class CarView
         else
         {
             if (g.Kind == GuideKind.Grid)
-                Options.Children.Add(Ui.Group(L.T("Divisões", "Divisions"),
-                    Ui.Slider(2, 30, g.Cells, v => { g.Cells = (int)Math.Round(v); _redraw = true; }, 80)));
+            {
+                void Count(string label, int value, Action<int> set)
+                {
+                    void Step(int by)
+                    {
+                        set(Math.Clamp(value + by, 1, 40));
+                        _redraw = true;
+                        DrawOptions();
+                    }
+                    Options.Children.Add(Ui.Group(label, Ui.Button("−", () => Step(-1)), Ui.Label($" {value} "), Ui.Button("+", () => Step(1))));
+                }
+                Count(L.T("Colunas", "Columns"), g.Cells, v => g.Cells = v);
+                Count(L.T("Linhas", "Rows"), g.Rows, v => g.Rows = v);
+            }
+            Options.Children.Add(Ui.Group(L.T("Face", "Facing"),
+                Ui.Button(L.T("Lado", "Side"), () => { Face(g, new Vector3(g.Center.X < 0 ? -1 : 1, 0, 0)); _redraw = true; }),
+                Ui.Button(L.T("Frente", "End"), () => { Face(g, new Vector3(0, 0, g.Center.Z < 0 ? -1 : 1)); _redraw = true; }),
+                Ui.Button(L.T("Cima", "Top"), () => { Face(g, Vector3.UnitY); _redraw = true; })));
             Options.Children.Add(Ui.Group(L.T("Distância", "Distance"),
                 Ui.Slider(0, 0.5, g.Lift, v => { g.Lift = (float)v; _redraw = true; }, 80)));
             Options.Children.Add(Ui.Group(L.T("Giro", "Turn"),
@@ -182,8 +209,7 @@ public partial class CarView
         }
 
         int across = g.Kind == GuideKind.Thirds ? 3 : g.Cells;
-        var cell = g.Width / across;
-        var down = g.Kind == GuideKind.Thirds ? 3 : Math.Max(1, (int)MathF.Round(g.Height / cell));
+        var down = g.Kind == GuideKind.Thirds ? 3 : g.Rows;
         for (var i = 0; i <= across; i++)
         {
             var x = -w + g.Width * i / across;

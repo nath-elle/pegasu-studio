@@ -70,7 +70,7 @@ public partial class CarView : UserControl
             FindBody();
             FillParts();
             OfferRecovery();
-            if (StartWithTemplate && !_session.Unsaved) BlankPaint(); // never over recovered work
+            if (StartWithTemplate && !_session.Unsaved) GenerateTemplate(); // never over recovered work
             else if (!Ui.Unattended) foreach (var name in BodyTexture()) Warm(name); // the first stroke starts at once
         }
         catch (Exception ex)

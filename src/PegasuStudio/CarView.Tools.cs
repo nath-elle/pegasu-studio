@@ -14,7 +14,7 @@ namespace PegasuStudio;
 /// <summary>Paint bucket, blank template and brush strokes that stay editable.</summary>
 public partial class CarView
 {
-    private bool _bucketTint = true, _editableStroke;
+    private bool _bucketTint, _editableStroke;
     private readonly List<Segment> _strokePath = new();
 
     // The texture that holds the paint of the body.
@@ -58,7 +58,7 @@ public partial class CarView
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { App.Log(e); }
 
-        var found = new List<(string Name, double Score, bool Likely)>();
+        var found = new List<(string Name, double Score, bool Likely, double Area)>();
         foreach (var group in all.Where(m => Paintable(m) && m.Material != null).GroupBy(m => m.Diffuse!, StringComparer.OrdinalIgnoreCase))
         {
             double area = 0;
@@ -86,14 +86,15 @@ public partial class CarView
                 * (group.Any(m => m.Material!.Props.GetValueOrDefault("useDetail") > 0.5f) ? 2 : 1)
                 * (Regex.IsMatch(named, "skin|body|paint|livery|carpaint") ? 2 : 1)
                 * (Regex.IsMatch(named, "interior|cockpit|(?<![a-z])int(?![a-z])|glass|tyre|tire|(?<![a-z])rim|wheel|light|engine|chassis|carbon|plate|badge|seat|dash") ? 0.15 : 1);
-            found.Add((group.Key, score, inSkins || damage));
+            found.Add((group.Key, score, inSkins || damage, area));
         }
         var best = found.Count == 0 ? 0 : found.Max(f => f.Score);
         _body = found.OrderByDescending(f => f.Score)
             .Where(f => f.Score > 0 && (f.Score >= best || (f.Likely && f.Score >= best * 0.25)))
             .Select(f => f.Name).ToList();
         if (_body.Count == 0 && found.Count > 0) _body.Add(found[0].Name);
-        _sharp = new HashSet<string>(found.Where(f => f.Likely || f.Score >= best * 0.1).Select(f => f.Name).Concat(_body),
+        // Only textures hidden inside the car are painted in less detail.
+        _sharp = new HashSet<string>(found.Where(f => f.Likely || f.Area > 0.02).Select(f => f.Name).Concat(_body),
             StringComparer.OrdinalIgnoreCase);
     }
 
@@ -135,23 +136,49 @@ public partial class CarView
         return true;
     }
 
-    // White body with its shading, as a layer of its own, like the templates of a showroom.
-    private void BlankPaint()
+    // Like a showroom template: a new skin folder where the paint of the car is plain white, nothing on it.
+    private void GenerateTemplate()
     {
-        if (_renderer == null) return;
+        if (_renderer == null || _model == null) return;
         PaintUp();
-        _session.Begin(new Layer { Name = L.T("Base branca", "White base"), Icon = Tool.Bucket, Color = 0xFFFFFFFF });
-        // With parts chosen, only they turn white: the way out when a car hides its paint from the search.
-        var picked = _isolate && _chosen.Count > 0 ? _chosen.Where(Paintable).ToList() : null;
-        var names = picked?.Select(m => m.Diffuse!).Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? BodyTexture();
-        foreach (var name in names)
-            if (DocumentFor(name) is { } doc)
-                _session.Fill(doc, (picked ?? (IEnumerable<GpuMesh>)_renderer.Meshes)
-                    .Where(m => name.Equals(m.Diffuse, StringComparison.OrdinalIgnoreCase)).ToList(), Colors.White, 1, 2);
-        _session.End(L.T("Pintura em branco", "Blank paint"));
-        _changedSinceAutosave = _redraw = true;
-        FillLayers();
-        FillAdjust();
+        var body = BodyTexture();
+        if (body.Count == 0)
+        {
+            Ui.Inform(L.T("Não achei a textura da lataria deste carro.", "Could not find the paint texture of this car."));
+            return;
+        }
+        var skins = Path.Combine(_folder, "skins");
+        var name = "pegasu_template";
+        for (var i = 2; Directory.Exists(Path.Combine(skins, name)); i++) name = $"pegasu_template_{i}";
+
+        // Logos some cars keep on a separate see-through sheet are emptied too.
+        var sheets = _renderer.Meshes.Where(m => m.Kind != 0 && m.Diffuse != null
+                && Regex.IsMatch(m.Diffuse, "decal|sticker|sponsor|logo|number|livery", RegexOptions.IgnoreCase))
+            .Select(m => m.Diffuse!).Distinct(StringComparer.OrdinalIgnoreCase).Where(t => !body.Contains(t)).ToList();
+        try
+        {
+            Mouse.OverrideCursor = Cursors.Wait;
+            var textures = new List<(string, int, int, bool)>();
+            foreach (var (texture, white) in body.Select(t => (t, true)).Concat(sheets.Select(t => (t, false))))
+            {
+                var file = SkinFolder == null ? null : Path.Combine(SkinFolder, Path.GetFileName(texture));
+                var image = file != null && File.Exists(file) ? Pixels.Decode(File.ReadAllBytes(file))
+                    : _model.Textures.TryGetValue(texture, out var data) ? Pixels.Decode(data) : null;
+                textures.Add((texture, image?.Width ?? 2048, image?.Height ?? 2048, white));
+            }
+            SkinFiles.Blank(_folder, name, textures);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            App.Log(e);
+            MessageBox.Show(e.Message, L.T("Não foi possível criar a skin", "Could not create the skin"));
+            return;
+        }
+        finally { Mouse.OverrideCursor = null; }
+        _car.Skins.Add(name);
+        ChangeSkin(name);
+        _folderName.Text = name; // saving keeps working on this new skin
+        Ui.Inform(L.T($"Skin nova em branco criada na pasta “{name}”.", $"New blank skin created in the folder “{name}”."));
     }
 
     // Replaces the stroke just painted by an object with the same shape, seen from its average direction.

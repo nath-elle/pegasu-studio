@@ -224,24 +224,14 @@ public partial class CarView
         var place = new TransformGroup();
         place.Children.Add(new TranslateTransform(words.Pad - bounds.X, words.Pad - bounds.Y));
         place.Children.Add(new ScaleTransform(scale, scale));
-        var root = new DrawingVisual();
-        var edge = style.Outline * size;
-
-        if (style.Shadow)
+        int across = Math.Max(1, (int)Math.Ceiling(words.Width * scale)), down = Math.Max(1, (int)Math.Ceiling(words.Height * scale));
+        byte[] Pixelsof(Visual visual)
         {
-            var angle = style.ShadowAngle * Math.PI / 180;
-            var shadow = new DrawingVisual { Opacity = style.ShadowOpacity };
-            using (var draw = shadow.RenderOpen())
-            {
-                var brush = new SolidColorBrush(FromArgb(style.ShadowColor));
-                var thick = (edge + style.ShadowSpread * size) * 2;
-                draw.PushTransform(new ScaleTransform(scale, scale));
-                draw.PushTransform(new TranslateTransform(words.Pad - bounds.X + Math.Cos(angle) * style.ShadowDistance * size,
-                    words.Pad - bounds.Y - Math.Sin(angle) * style.ShadowDistance * size));
-                draw.DrawGeometry(brush, thick > 0 ? new Pen(brush, thick) { LineJoin = PenLineJoin.Round } : null, words.Shape);
-            }
-            if (style.ShadowBlur > 0) shadow.Effect = new BlurEffect { Radius = style.ShadowBlur * size * scale };
-            root.Children.Add(shadow);
+            var target = new RenderTargetBitmap(across, down, 96, 96, PixelFormats.Pbgra32);
+            target.Render(visual);
+            var bytes = new byte[across * down * 4];
+            target.CopyPixels(bytes, across * 4, 0);
+            return bytes;
         }
 
         var letters = new DrawingVisual();
@@ -252,11 +242,32 @@ public partial class CarView
                 draw.DrawGeometry(null, new Pen(new SolidColorBrush(FromArgb(style.OutlineColor)), edge * 2) { LineJoin = PenLineJoin.Round }, words.Shape);
             draw.DrawGeometry(new SolidColorBrush(FromArgb(style.Color)), null, words.Shape);
         }
-        root.Children.Add(letters);
+        var result = Pixelsof(letters);
 
-        var bitmap = new RenderTargetBitmap(Math.Max(1, (int)Math.Ceiling(words.Width * scale)),
-            Math.Max(1, (int)Math.Ceiling(words.Height * scale)), 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(root);
+        if (style.Shadow)
+        {
+            var angle = style.ShadowAngle * Math.PI / 180;
+            var shadow = new DrawingVisual();
+            using (var draw = shadow.RenderOpen())
+            {
+                var brush = new SolidColorBrush(FromArgb(style.ShadowColor));
+                var thick = (edge + style.ShadowSpread * size) * 2;
+                draw.PushTransform(new ScaleTransform(scale, scale));
+                draw.PushTransform(new TranslateTransform(words.Pad - bounds.X + Math.Cos(angle) * style.ShadowDistance * size,
+                    words.Pad - bounds.Y - Math.Sin(angle) * style.ShadowDistance * size));
+                draw.DrawGeometry(brush, thick > 0 ? new Pen(brush, thick) { LineJoin = PenLineJoin.Round } : null, words.Shape);
+            }
+            if (style.ShadowBlur > 0) shadow.Effect = new BlurEffect { Radius = style.ShadowBlur * size * scale };
+            var under = Pixelsof(shadow);
+            // Laid under the letters by hand: its opacity can never reach them. Colours are premultiplied.
+            for (var i = 0; i < result.Length; i += 4)
+            {
+                var open = (255 - result[i + 3]) / 255.0 * style.ShadowOpacity;
+                for (var k = 0; k < 4; k++) result[i + k] = (byte)Math.Min(255, result[i + k] + under[i + k] * open + 0.5);
+            }
+        }
+        var bitmap = BitmapSource.Create(across, down, 96, 96, PixelFormats.Pbgra32, null, result, across * 4);
+        bitmap.Freeze();
         return (bitmap, words.Width, words.Height);
     }
 

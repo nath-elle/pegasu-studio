@@ -81,6 +81,37 @@ public static class SkinFiles
         return (written, bytes);
     }
 
+    /// <summary>A new skin folder with the given textures plain white, or empty for see-through sheets.</summary>
+    public static void Blank(string carFolder, string name, IEnumerable<(string Texture, int Width, int Height, bool White)> textures)
+    {
+        var target = Path.Combine(carFolder, "skins", name);
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, Marker), "PEGASU Studio");
+        foreach (var (texture, width, height, white) in textures)
+        {
+            var data = new byte[width * height * 4];
+            if (white) Array.Fill(data, (byte)255);
+            var image = new Pixels(width, height, data);
+            var file = Path.Combine(target, Path.GetFileName(texture));
+            var extension = Path.GetExtension(file).ToLowerInvariant();
+            if (extension is ".png" or ".jpg" or ".jpeg")
+            {
+                BitmapEncoder encoder = extension == ".png" ? new PngBitmapEncoder() : new JpegBitmapEncoder { QualityLevel = 100 };
+                encoder.Frames.Add(BitmapFrame.Create(image.ToBitmap(extension == ".png")));
+                using var stream = File.Create(file);
+                encoder.Save(stream);
+            }
+            else WriteDds(file, image);
+        }
+        var icon = new byte[64 * 64 * 4];
+        Array.Fill(icon, (byte)255);
+        var livery = new PngBitmapEncoder();
+        livery.Frames.Add(BitmapFrame.Create(new Pixels(64, 64, icon).ToBitmap(true)));
+        using (var stream = File.Create(Path.Combine(target, "livery.png"))) livery.Save(stream);
+        File.WriteAllText(Path.Combine(target, "ui_skin.json"),
+            new JsonObject { ["skinname"] = name, ["drivername"] = "", ["country"] = "", ["team"] = "", ["number"] = "0", ["priority"] = 1 }.ToJsonString());
+    }
+
     private static bool Painted(string texture, IReadOnlyList<Layer> layers)
     {
         foreach (var layer in layers)

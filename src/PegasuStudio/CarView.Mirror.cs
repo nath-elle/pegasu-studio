@@ -36,9 +36,19 @@ public partial class CarView
                 data[y * mask.Width + x] = mask.Data[y * mask.Width + mask.Width - 1 - x];
             mask = new ObjectMask(mask.Width, mask.Height, data);
         }
+        var up = Across(decal.Up);
+        if (image && !decal.Reversed && !decal.Follow)
+        {
+            // The part of the tilt that leans sideways is turned around, so both sides look alike on screen.
+            var normal = Vector3.Normalize(decal.Normal);
+            var level = MathF.Abs(normal.Y) < 0.95f ? Vector3.UnitY : Vector3.UnitZ;
+            level = Vector3.Normalize(level - normal * Vector3.Dot(level, normal));
+            var side = Vector3.Cross(level, normal);
+            up = Across(level * Vector3.Dot(decal.Up, level) + side * Vector3.Dot(decal.Up, side));
+        }
         return decal with
         {
-            Center = Across(decal.Center), Normal = Across(decal.Normal), Up = Across(decal.Up),
+            Center = Across(decal.Center), Normal = Across(decal.Normal), Up = up,
             Angle = !image || decal.Reversed || decal.Follow ? -decal.Angle : decal.Angle,
             Flip = image && decal.Reversed ? !decal.Flip : decal.Flip, Mask = mask, Parts = Counterparts(decal.Parts)
         };

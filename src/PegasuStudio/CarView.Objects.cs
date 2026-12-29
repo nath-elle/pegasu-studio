@@ -157,6 +157,7 @@ public partial class CarView
                 if (decal.Front) shield ??= Shield.Build(_renderer.Meshes, stamp.Center, stamp.Normal, stamp.Right, stamp.Up, stamp.Reach, stamp.Depth);
                 if (!list.Any(m => Near(m, low, high, stamp, shield))) continue;
             }
+            _sharp.Add(group.Key); // something placed on purpose always gets the full resolution
             if (DocumentFor(group.Key) is { } doc) yield return new DecalTarget(doc, list, picture);
         }
     }
@@ -390,7 +391,7 @@ public partial class CarView
     private bool Adjusting => _tool == Tool.Transform && SelectedDecal != null;
 
     private double ShapeRatio => _tool == Tool.Image && _picture != null ? _picture.Aspect : _tool == Tool.Rectangle ? 1.6 : 1;
-    private double PendingWidth => _tool == Tool.Square ? _size : _size * ShapeRatio * _aspect;
+    private double PendingWidth => _size * ShapeRatio * _aspect;
 
     private void SetWidth(double metres)
     {
@@ -398,8 +399,7 @@ public partial class CarView
         if (Adjusting) Edit(d => d with { Width = (float)metres, Height = _keepShape ? (float)(d.Height * metres / d.Width) : d.Height }, true);
         else if (IsStamp(_tool))
         {
-            if (_tool == Tool.Square) SetSize(metres);
-            else if (_keepShape) SetSize(metres / (ShapeRatio * _aspect));
+            if (_keepShape) SetSize(metres / (ShapeRatio * _aspect));
             else _aspect = (float)Math.Clamp(metres / (_size * ShapeRatio), 0.02, 50);
         }
     }
@@ -412,7 +412,7 @@ public partial class CarView
         {
             var width = PendingWidth;
             SetSize(metres);
-            if (!_keepShape && _tool != Tool.Square) _aspect = (float)Math.Clamp(width / (_size * ShapeRatio), 0.02, 50);
+            if (!_keepShape) _aspect = (float)Math.Clamp(width / (_size * ShapeRatio), 0.02, 50);
         }
     }
 

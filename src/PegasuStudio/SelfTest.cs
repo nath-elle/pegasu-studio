@@ -545,9 +545,6 @@ public partial class CarView
         Undo();
         check(_session.Layers.Sum(l => l.Objects.Count) == objects, "stroke object undone");
 
-        BlankPaint();
-        var white = Here();
-        check(white.R == white.G && white.G == white.B, $"blank paint is colourless ({white})");
 
         SetTool(Tool.Transform);
         SetColor(purple, false);
@@ -575,6 +572,31 @@ public partial class CarView
         check(_session.Position == 1 && Here().Equals(purple), $"straight line painted ({Here()})");
         Undo();
         check(!Here().Equals(purple), "line undone in one step");
+
+        SetTool(Tool.Square);
+        SetSize(0.1);
+        _stampStretch.Value = 0.5;
+        check(PendingWidth > 0.3 && PendingWidth < 0.33, $"square stretched ({PendingWidth:0.00})");
+        _aspect = 1;
+
+        var plain = new TextStyle { Words = "67", Color = 0xFFFFFF00, Shadow = true, ShadowOpacity = 1 };
+        byte[] Written(TextStyle style)
+        {
+            var picture = RenderWords(style, 90)!.Value.Picture;
+            var data = new byte[picture.PixelWidth * picture.PixelHeight * 4];
+            picture.CopyPixels(data, picture.PixelWidth * 4, 0);
+            return data;
+        }
+        byte[] strong = Written(plain), faint = Written(plain with { ShadowOpacity = 0.1 }), none = Written(plain with { ShadowOpacity = 0 });
+        check(Enumerable.Range(0, none.Length / 4).Where(i => none[i * 4 + 3] == 255)
+            .All(i => strong[i * 4 + 2] == none[i * 4 + 2] && faint[i * 4 + 2] == none[i * 4 + 2] && faint[i * 4 + 3] == 255), "shadow opacity leaves the letters alone");
+
+        var skinBefore = _skin;
+        GenerateTemplate();
+        var made = Path.Combine(_folder, "skins", _skin!);
+        var sheet = Path.Combine(made, Path.GetFileName(BodyTexture()[0]));
+        var blank = File.Exists(sheet) ? Pixels.Decode(File.ReadAllBytes(sheet)) : null;
+        check(_skin != skinBefore && blank != null && blank.Data.All(b => b == 255), $"template is a new white skin ({_skin})");
 
         SetTool(Tool.Guide);
         PaintDown(centre);

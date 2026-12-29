@@ -220,7 +220,7 @@ public partial class CarView
         {
             (L.T("Salvar como skin   Ctrl+S", "Save as skin   Ctrl+S"), false, SaveSkin),
             (L.T("Salvar projeto…", "Save project…"), false, SaveProject),
-            (L.T("Gerar template de skin", "Generate skin template"), false, BlankPaint),
+            (L.T("Gerar template de skin", "Generate skin template"), false, GenerateTemplate),
             (L.T("Abrir projeto…", "Open project…"), false, OpenProject)
         }.Concat(RecoveryItems())));
         menus.Children.Add(Ui.Menu(L.T("Editar", "Edit"), () => new (string, bool, Action)[]
@@ -521,6 +521,7 @@ public partial class CarView
         if (!_chosen.Remove(mesh))
         {
             _chosen.Add(mesh);
+            if (mesh.Diffuse != null) _sharp.Add(mesh.Diffuse);
             Warm(mesh.Diffuse);
         }
         PartsChanged();

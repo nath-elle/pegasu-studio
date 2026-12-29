@@ -110,11 +110,12 @@ float4 PS(V i) : SV_Target
     else if (Tint.w > 0.5) sticker.rgb *= Tint.rgb;
     // The preview gets the same material darkening as the painted result.
     if (Extra.z < 0.5) sticker.rgb *= Flags.z;
+    // Computed for every pixel: derivatives taken inside a branch are garbage at its borders.
+    float s = Shape(dot(d, Right.xyz), dot(d, Up.xyz), Right.w, Up.w, (int)Normal.w);
+    if (Eye.w > 0 && Normal.w < 2.5) s = max(s, -(s + Eye.w));
+    float px = clamp(fwidth(s), 1e-6, max(0.08 * min(Right.w, Up.w), 2e-6));
     if (Extra.w > 0.5)
     {
-        float s = Shape(dot(d, Right.xyz), dot(d, Up.xyz), Right.w, Up.w, (int)Normal.w);
-        if (Eye.w > 0 && Normal.w < 2.5) s = max(s, -(s + Eye.w));
-        float px = max(fwidth(s), 1e-6);
         if (abs(dot(d, Normal.xyz)) < Center.w && dot(normalize(i.n), Normal.xyz) > 0.15)
         {
             if (s < 0 && Extra.w < 1.5)
