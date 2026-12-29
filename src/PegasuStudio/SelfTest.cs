@@ -510,8 +510,7 @@ public partial class CarView
 
     private void ToolsTest(Point centre, Action<bool, string> check)
     {
-        var start = _session.Position;
-        Change(s => s.GoTo(0)); // without the stickers of the earlier checks
+        StartSession(new PaintSession()); // without the stickers of the earlier checks
         var hit = Raycast(centre, IsTarget)!.Value;
         Color Here() => _session.Documents[hit.Mesh.Diffuse!].Sample(hit.Uv);
         var purple = Color.FromRgb(120, 40, 200);
@@ -557,7 +556,7 @@ public partial class CarView
         var camera = new Stamp(default, System.Numerics.Vector3.UnitZ, System.Numerics.Vector3.UnitX, System.Numerics.Vector3.UnitY,
             Tool.Image, 0.2f, 0.1f);
         check((camera with { Deep = true }).Depth > camera.Depth * 2, "camera projection reaches deeper");
-        Change(s => s.GoTo(start));
+        StartSession(new PaintSession());
         SetTool(Tool.Brush);
     }
 
