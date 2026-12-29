@@ -99,7 +99,8 @@ public partial class CarView
             Saturation = _tool == Tool.Image ? _look.Saturation : 0,
             Sharp = _tool == Tool.Image ? _look.Sharp : 0,
             Text = _tool == Tool.Image && _asset != null ? _texts.GetValueOrDefault(_asset) : null,
-            Camera = _fromCamera
+            Camera = _fromCamera,
+            Line = _tool != Tool.Image && _outline ? _outlineWidth : 0
         };
         AddObjects(decal, name);
         if (_cutOnPlace) SetTool(Tool.Cut);
@@ -323,11 +324,12 @@ public partial class CarView
         FillAdjust();
     }
 
-    private BrushPreview SelectionPreview() => SelectedDecal is not { } d ? default : new BrushPreview
+    // At rest the handles mark the object; while it changes, its picture shows without a border on the surface.
+    private BrushPreview SelectionPreview() => _draft == null || SelectedDecal is not { } d ? default : new BrushPreview
     {
         Active = true,
         Stamp = d.ToStamp(),
-        Outline = _draft == null,
+        NoEdge = true,
         Picture = LivePicture(d),
         Opacity = d.Opacity,
         Flip = d.Flip,

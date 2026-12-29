@@ -64,6 +64,10 @@ public partial class CarView
         _handles.Clear();
         DrawBeyond();
         DrawCut();
+        DrawGuides();
+        DrawLineDraft();
+        // Projected from the camera: a flat frame, exactly as it looks on screen.
+        if (IsStamp(_tool) && _preview.Active && _preview.Stamp.Deep) Frame2D(_preview.Stamp);
         if (_tool != Tool.Transform || SelectedDecal is not { } decal || Vector3.Dot(decal.Normal, Eye - decal.Center) <= 0) return;
         var s = decal.ToStamp();
         Point? Corner(float x, float y) => ToScreen(s.Center + s.Right * (s.HalfWidth * x) + s.Up * (s.HalfHeight * y));
@@ -86,10 +90,7 @@ public partial class CarView
         }
 
         if (Corner(-1, -1) is not { } bl || Corner(1, -1) is not { } br || Corner(1, 1) is not { } tr || Corner(-1, 1) is not { } tl) return;
-        Line(bl, br, "#FFFFFF", 1);
-        Line(br, tr, "#FFFFFF", 1);
-        Line(tr, tl, "#FFFFFF", 1);
-        Line(tl, bl, "#FFFFFF", 1);
+        Frame2D(s);
 
         void Dot(Point at, Handle kind, int x, int y, bool round)
         {
@@ -132,6 +133,20 @@ public partial class CarView
         }
         Round(turn, Handle.Turn, "M19,8 A8,8 0 1 0 20,13 M20,3 L20,9 L14,9", "");
         Round(turn + new System.Windows.Vector(32, 0), Handle.Mirror, "M12,3 L12,21 M9,7 L3,12 L9,17 Z M15,7 L21,12 L15,17 Z", "");
+    }
+
+    // Straight edges over a dark shadow, so they read on any paint.
+    private void Frame2D(Stamp s)
+    {
+        Point? Corner(float x, float y) => ToScreen(s.Center + s.Right * (s.HalfWidth * x) + s.Up * (s.HalfHeight * y));
+        if (Corner(-1, -1) is not { } bl || Corner(1, -1) is not { } br || Corner(1, 1) is not { } tr || Corner(-1, 1) is not { } tl) return;
+        foreach (var (colour, thickness) in new[] { ("#80000000", 3.0), ("#FFFFFF", 1.0) })
+        {
+            Line(bl, br, colour, thickness);
+            Line(br, tr, colour, thickness);
+            Line(tr, tl, colour, thickness);
+            Line(tl, bl, colour, thickness);
+        }
     }
 
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Picture, BitmapSource> _onScreen = new();

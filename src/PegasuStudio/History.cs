@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
 using System.Windows;
 
 namespace PegasuStudio;
@@ -10,8 +12,36 @@ public abstract record Step(string Label)
     public abstract void Redo(PaintSession session);
 }
 
-/// <summary>Pixels of one tile before and after a brush stroke.</summary>
-public sealed record Piece(string Texture, bool Top, Int32Rect Area, byte[] Old, byte[] New);
+/// <summary>Pixels of one tile before and after a brush stroke, kept compressed: paint packs very well.</summary>
+public sealed class Piece
+{
+    public readonly string Texture;
+    public readonly bool Top;
+    public readonly Int32Rect Area;
+    private readonly byte[] _old, _new;
+
+    public Piece(string texture, bool top, Int32Rect area, byte[] old, byte[] @new) =>
+        (Texture, Top, Area, _old, _new) = (texture, top, area, Pack(old), Pack(@new));
+
+    public byte[] Old => Unpack(_old);
+    public byte[] New => Unpack(_new);
+    public long Bytes => _old.Length + _new.Length;
+
+    private static byte[] Pack(byte[] data)
+    {
+        var target = new MemoryStream();
+        using (var zip = new DeflateStream(target, CompressionLevel.Fastest, true)) zip.Write(data);
+        return target.ToArray();
+    }
+
+    private byte[] Unpack(byte[] packed)
+    {
+        var data = new byte[Area.Width * Area.Height * 4];
+        using var zip = new DeflateStream(new MemoryStream(packed), CompressionMode.Decompress);
+        zip.ReadExactly(data);
+        return data;
+    }
+}
 
 public sealed record PaintStep(string Label, Layer Layer, bool Added, int At, List<Piece> Pieces) : Step(Label)
 {

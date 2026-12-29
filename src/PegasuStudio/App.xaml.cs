@@ -33,6 +33,13 @@ public partial class App : System.Windows.Application
         new MainWindow().Show();
     }
 
+    /// <summary>Gives the large buffers that were dropped back to Windows.</summary>
+    public static void ReleaseMemory()
+    {
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect();
+    }
+
     public static void Log(Exception? error)
     {
         try

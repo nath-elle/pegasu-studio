@@ -172,7 +172,7 @@ public sealed class ProjectFile
         float[] Center, float[] Normal, float[] Up, float Angle, float Width, float Height, bool Flip, List<int>? Parts,
         int MaskWidth = 0, int MaskHeight = 0, int Tint = 0, string? MaskEntry = null, bool Front = false,
         float Bend = 0, string? Text = null, bool Camera = false, string? Pair = null, bool Loose = false,
-        bool Reversed = false, bool Follow = false, float Bright = 0, float Contrast = 0, float Saturation = 0, float Sharp = 0);
+        bool Reversed = false, bool Follow = false, float Bright = 0, float Contrast = 0, float Saturation = 0, float Sharp = 0, float Line = 0);
     public sealed record PieceInfo(string Texture, bool Top, int X, int Y, int Width, int Height);
     public sealed record ChangeInfo(int Layer, List<DecalInfo> Before, List<DecalInfo> After);
     public sealed record StepInfo(string Kind, string Label, int Layer = 0, int At = 0, int To = 0, bool Added = false,
@@ -207,7 +207,7 @@ public sealed class ProjectFile
             if (o.Mask != null && !masks.TryGetValue(o.Mask, out entry)) masks[o.Mask] = entry = $"masks/{masks.Count}";
             return new DecalInfo(o.Name, o.Visible, o.Opacity, o.Shape, o.Asset, o.Color, Numbers(o.Center), Numbers(o.Normal),
                 Numbers(o.Up), o.Angle, o.Width, o.Height, o.Flip, o.Parts?.ToList(), o.Mask?.Width ?? 0, o.Mask?.Height ?? 0, o.Tint, entry, o.Front,
-                o.Bend, o.Text, o.Camera, o.Pair, o.Loose, o.Reversed, o.Follow, o.Bright, o.Contrast, o.Saturation, o.Sharp);
+                o.Bend, o.Text, o.Camera, o.Pair, o.Loose, o.Reversed, o.Follow, o.Bright, o.Contrast, o.Saturation, o.Sharp, o.Line);
         }
 
         var layers = all.Select(l => new LayerInfo(l.Name, l.Visible, l.Opacity, l.Icon, l.Color, l.Data.Keys.ToList(),
@@ -317,7 +317,7 @@ public sealed class ProjectFile
                 Center = Vector(o.Center), Normal = Vector(o.Normal), Up = Vector(o.Up), Angle = o.Angle,
                 Width = o.Width, Height = o.Height, Flip = o.Flip, Tint = o.Tint, Parts = o.Parts, Front = o.Front, Bend = o.Bend, Text = o.Text, Camera = o.Camera,
                 Pair = o.Pair, Loose = o.Loose, Reversed = o.Reversed, Follow = o.Follow,
-                Bright = o.Bright, Contrast = o.Contrast, Saturation = o.Saturation, Sharp = o.Sharp
+                Bright = o.Bright, Contrast = o.Contrast, Saturation = o.Saturation, Sharp = o.Sharp, Line = o.Line
             };
         }
 

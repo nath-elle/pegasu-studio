@@ -67,9 +67,11 @@ public partial class CarView : UserControl
             _model = model;
             ResizeTarget();
             Busy.Text = "";
+            FindBody();
             FillParts();
             OfferRecovery();
             if (StartWithTemplate && !_session.Unsaved) BlankPaint(); // never over recovered work
+            else if (!Ui.Unattended) foreach (var name in BodyTexture()) Warm(name); // the first stroke starts at once
         }
         catch (Exception ex)
         {
@@ -175,7 +177,8 @@ public partial class CarView : UserControl
 
         var span = (now - _fpsSince).TotalSeconds;
         if (span < 0.5) return;
-        Fps.Text = !_showFps ? "" : _frames > 1 ? $"{_frames / span:0} FPS" : L.T("em repouso", "idle");
+        Fps.Text = !_showFps ? "" : (_frames > 1 ? $"{_frames / span:0} FPS" : L.T("em repouso", "idle"))
+                + $" · RAM {Environment.WorkingSet / 1073741824.0:0.0} GB";
         _frames = 0;
         _fpsSince = now;
     }

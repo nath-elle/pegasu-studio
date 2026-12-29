@@ -8,7 +8,7 @@ using System.Windows.Media;
 
 namespace PegasuStudio;
 
-public enum Tool { Navigate, Brush, Eraser, Picker, Rectangle, Square, Triangle, Circle, Image, Transform, ObjectEraser, Cut, Bucket }
+public enum Tool { Navigate, Brush, Eraser, Picker, Rectangle, Square, Triangle, Circle, Image, Transform, ObjectEraser, Cut, Bucket, Line, Guide }
 
 /// <summary>A brush mark or shape placed on the car surface.</summary>
 public readonly record struct Stamp(Vector3 Center, Vector3 Normal, Vector3 Right, Vector3 Up,
@@ -16,6 +16,9 @@ public readonly record struct Stamp(Vector3 Center, Vector3 Normal, Vector3 Righ
 {
     /// <summary>Projected along the line of sight: it has to reach surfaces that run away from the viewer.</summary>
     public bool Deep { get; init; }
+
+    /// <summary>Above zero, only an outline this wide (metres) along the edge of the shape.</summary>
+    public float Line { get; init; }
 
     public float Depth => Deep ? Reach * 2 + 0.1f : MathF.Max(HalfWidth, HalfHeight) * 0.6f + 0.02f;
 
@@ -25,6 +28,12 @@ public readonly record struct Stamp(Vector3 Center, Vector3 Normal, Vector3 Righ
     public float Reach => MathF.Sqrt(HalfWidth * HalfWidth + HalfHeight * HalfHeight);
 
     public float Distance(float x, float y)
+    {
+        var d = Solid(x, y);
+        return Line > 0 ? MathF.Max(d, -(d + Line)) : d;
+    }
+
+    private float Solid(float x, float y)
     {
         float hw = HalfWidth, hh = HalfHeight;
         switch (Shape)
@@ -73,6 +82,7 @@ public sealed record Decal
     public float Contrast { get; init; }
     public float Saturation { get; init; }
     public float Sharp { get; init; }            // 0..1
+    public float Line { get; init; }             // shapes drawn as an outline: width as a share of the smaller side
 
     public Look Look => new(Bend, Bright, Contrast, Saturation, Sharp);
 
@@ -86,7 +96,7 @@ public sealed record Decal
             up = Vector3.Transform(up, turn);
             right = Vector3.Transform(right, turn);
         }
-        return new Stamp(Center, Normal, right, up, Shape, Width / 2, Height / 2) { Deep = Camera };
+        return new Stamp(Center, Normal, right, up, Shape, Width / 2, Height / 2) { Deep = Camera, Line = Line * MathF.Min(Width, Height) };
     }
 }
 
@@ -342,14 +352,17 @@ public sealed class PaintDocument
 
     // Texels no surface uses, next to the used ones. Seen from far away the card blends them in, so
     // they take the paint of their neighbour: otherwise small painted parts fade back to the old colour.
+    // Only one bit per texel is kept: the nearest used texel is found again for the few tiles that change.
     private const int Gutter = 32;
-    private Dictionary<int, List<(int To, int From)>>? _padByTarget, _padBySource;
+    private ulong[]? _used;
+    private bool[] _free = Array.Empty<bool>(), _nearUsed = Array.Empty<bool>(), _padded = Array.Empty<bool>();
+
+    private bool IsUsed(int at) => (_used![at >> 6] & (1UL << (at & 63))) != 0;
 
     public void SetCoverage(IEnumerable<(Vector2 A, Vector2 B, Vector2 C)> triangles)
     {
         int width = Width, height = Height;
-        var from = new int[width * height]; // 0 free, else 1 + the used texel it copies
-        var front = new List<int>();
+        var used = new ulong[(width * height + 63) / 64];
         foreach (var (uva, uvb, uvc) in triangles)
         {
             var size = new Vector2(width, height);
@@ -370,46 +383,55 @@ public sealed class PaintDocument
                 var wb = ((c.X - px) * (a.Y - py) - (a.X - px) * (c.Y - py)) / area;
                 if (wa < ea || wb < eb || 1 - wa - wb < ec) continue;
                 var at = Wrap(y, height) * width + Wrap(x, width);
-                if (from[at] != 0) continue;
-                from[at] = at + 1;
-                front.Add(at);
+                used[at >> 6] |= 1UL << (at & 63);
             }
         }
-        var byTarget = new Dictionary<int, List<(int, int)>>();
-        var bySource = new Dictionary<int, List<(int, int)>>();
-        static void Note(Dictionary<int, List<(int, int)>> map, int tile, (int, int) pair)
+        _used = used;
+        int tiles = Columns * Rows;
+        var any = new bool[tiles];
+        _free = new bool[tiles];
+        _nearUsed = new bool[tiles];
+        _padded = new bool[tiles];
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
         {
-            if (!map.TryGetValue(tile, out var list)) map[tile] = list = new List<(int, int)>();
-            list.Add(pair);
+            var tile = y / Tile * Columns + x / Tile;
+            if (IsUsed(y * width + x)) any[tile] = true;
+            else _free[tile] = true;
         }
-        int TileOf(int at) => at / width / Tile * Columns + at % width / Tile;
-        for (var ring = 0; ring < Gutter && front.Count > 0; ring++)
-        {
-            var next = new List<int>();
-            foreach (var at in front)
-            {
-                int x = at % width, y = at / width, source = from[at] - 1;
-                void Grow(int to)
-                {
-                    if (from[to] != 0) return;
-                    from[to] = source + 1;
-                    next.Add(to);
-                    Note(byTarget, TileOf(to), (to, source));
-                    Note(bySource, TileOf(source), (to, source));
-                }
-                if (x > 0) Grow(at - 1);
-                if (x < width - 1) Grow(at + 1);
-                if (y > 0) Grow(at - width);
-                if (y < height - 1) Grow(at + width);
-            }
-            front = next;
-        }
-        (_padByTarget, _padBySource) = (byTarget, bySource);
+        for (var tile = 0; tile < tiles; tile++)
+            foreach (var other in Around(tile))
+                if (any[other]) _nearUsed[tile] = true;
+    }
+
+    private IEnumerable<int> Around(int tile)
+    {
+        int cx = tile % Columns, cy = tile / Columns;
+        for (var y = Math.Max(0, cy - 1); y <= Math.Min(Rows - 1, cy + 1); y++)
+        for (var x = Math.Max(0, cx - 1); x <= Math.Min(Columns - 1, cx + 1); x++)
+            yield return y * Columns + x;
     }
 
     private void Pad(IEnumerable<int> tiles, Stack[] layers)
     {
-        if (_padByTarget == null || _padBySource == null) return;
+        if (_used == null) return;
+        var wanted = new HashSet<int>();
+        foreach (var tile in tiles)
+            foreach (var other in Around(tile))
+                if (_free[other] && _nearUsed[other]) wanted.Add(other);
+        if (wanted.Count == 0) return;
+        var list = wanted.ToArray();
+        var changed = new bool[list.Length];
+        Parallel.For(0, list.Length, i => changed[i] = PadTile(list[i], layers));
+        for (var i = 0; i < list.Length; i++)
+            if (changed[i]) _pending.Add(list[i]);
+    }
+
+    private bool PadTile(int tile, Stack[] layers)
+    {
+        var rect = TileRect(tile);
+        int left = Math.Max(0, rect.X - Gutter), top = Math.Max(0, rect.Y - Gutter);
+        int w = Math.Min(Width, rect.X + rect.Width + Gutter) - left, h = Math.Min(Height, rect.Y + rect.Height + Gutter) - top;
         bool Painted(int at)
         {
             var k = at * 4 + 3;
@@ -418,16 +440,61 @@ public sealed class PaintDocument
                     return true;
             return false;
         }
-        foreach (var tile in tiles)
-        foreach (var map in new[] { _padByTarget, _padBySource })
+
+        var pool = System.Buffers.ArrayPool<int>.Shared;
+        int[] from = pool.Rent(w * h), queue = pool.Rent(w * h);
+        try
         {
-            if (!map.TryGetValue(tile, out var pairs)) continue;
-            foreach (var (to, source) in pairs)
+            var count = 0;
+            var paint = false;
+            for (var y = 0; y < h; y++)
+            for (var x = 0; x < w; x++)
             {
-                if (Painted(source)) Buffer.BlockCopy(Composed, source * 4, Composed, to * 4, 4);
-                else Row(to / Width, new Int32Rect(to % Width, to / Width, 1, 1), layers);
-                _pending.Add(to / Width / Tile * Columns + to % Width / Tile);
+                var at = (top + y) * Width + left + x;
+                var local = y * w + x;
+                if (!IsUsed(at)) { from[local] = -1; continue; }
+                from[local] = at;
+                queue[count++] = local;
+                if (!paint && Painted(at)) paint = true;
             }
+            if (!paint && !_padded[tile]) return false;
+
+            var start = 0;
+            for (var ring = 0; ring < Gutter && start < count; ring++)
+                for (var end = count; start < end; start++)
+                {
+                    int local = queue[start], x = local % w, y = local / w;
+                    void Grow(int to)
+                    {
+                        if (from[to] >= 0) return;
+                        from[to] = from[local];
+                        queue[count++] = to;
+                    }
+                    if (x > 0) Grow(local - 1);
+                    if (x < w - 1) Grow(local + 1);
+                    if (y > 0) Grow(local - w);
+                    if (y < h - 1) Grow(local + w);
+                }
+
+            var padded = false;
+            for (var y = rect.Y; y < rect.Y + rect.Height; y++)
+            for (var x = rect.X; x < rect.X + rect.Width; x++)
+            {
+                var at = y * Width + x;
+                if (IsUsed(at)) continue;
+                var source = from[(y - top) * w + x - left];
+                if (source < 0) continue;
+                if (Painted(source)) { Buffer.BlockCopy(Composed, source * 4, Composed, at * 4, 4); padded = true; }
+                else Row(y, new Int32Rect(x, y, 1, 1), layers);
+            }
+            var changed = padded || _padded[tile];
+            _padded[tile] = padded;
+            return changed;
+        }
+        finally
+        {
+            pool.Return(from);
+            pool.Return(queue);
         }
     }
 
@@ -878,12 +945,13 @@ public sealed class PaintSession
         var layer = ActiveLayer;
         var added = _newLayer != null;
         var at = Active;
-        var pieces = _stroke.SelectMany(t => t.Value.Tiles.Select(pair =>
+        var pieces = _stroke.SelectMany(t => t.Value.Tiles.Select(pair => (t, pair))).AsParallel().AsOrdered().Select(item =>
         {
+            var (t, pair) = item;
             var area = t.Value.Document.TileRect(pair.Key);
             var now = Snapshot(t.Value.Buffer, t.Value.Document, pair.Key);
             return new Piece(t.Value.Document.TextureName, t.Key.Item2, area, Shrink(pair.Value.Before, area), Shrink(now, area));
-        })).ToList();
+        }).ToList();
         _stroke.Clear();
 
         if (pieces.Count == 0)
@@ -1271,11 +1339,14 @@ public sealed class PaintSession
     /// <summary>A new layer that arrives with objects in it.</summary>
     public void AddObjectLayer(Layer layer, string label) => AddLayer(layer, label);
 
+    private static long Weight(Step step) => step is PaintStep paint ? paint.Pieces.Sum(p => p.Bytes) : 0;
+
     private void Add(Step step)
     {
         _history.RemoveRange(Position, _history.Count - Position);
         _history.Add(step);
-        if (_history.Count > 60) _history.RemoveAt(0);
+        // Undo must not eat the memory: many steps, or fewer when they are huge.
+        while (_history.Count > 1 && (_history.Count > 60 || _history.Sum(Weight) > 256L << 20)) _history.RemoveAt(0);
         Position = _history.Count;
         Unsaved = true;
     }

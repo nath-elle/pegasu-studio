@@ -558,6 +558,31 @@ public partial class CarView
         check((camera with { Deep = true }).Depth > camera.Depth * 2, "camera projection reaches deeper");
         StartSession(new PaintSession());
         SetTool(Tool.Brush);
+
+        check(BodyTexture().Count > 0, "body texture found");
+        var ring = new Stamp(default, System.Numerics.Vector3.UnitZ, System.Numerics.Vector3.UnitX, System.Numerics.Vector3.UnitY,
+            Tool.Rectangle, 0.2f, 0.1f) { Line = 0.02f };
+        check(ring.Distance(0, 0) > 0 && ring.Distance(0.19f, 0) < 0 && ring.Distance(0.3f, 0) > 0, "outline shape is hollow");
+
+        SetTool(Tool.Line);
+        SetColor(purple, false);
+        PaintDown(centre - new System.Windows.Vector(40, 0));
+        LineDrag(centre + new System.Windows.Vector(40, 0));
+        PaintUp();
+        check(_lineDraft && _session.Position == 0, "line waits before painting");
+        DrawGizmo();
+        ApplyLine();
+        check(_session.Position == 1 && Here().Equals(purple), $"straight line painted ({Here()})");
+        Undo();
+        check(!Here().Equals(purple), "line undone in one step");
+
+        SetTool(Tool.Guide);
+        PaintDown(centre);
+        PaintUp();
+        DrawGizmo();
+        check(_guides.Count == 1 && Gizmo.Children.Count > 4 && _session.Position == 0, "grid placed without painting");
+        _guides.Clear();
+        SetTool(Tool.Brush);
     }
 
     internal async Task SelfTest(string folder, string log)

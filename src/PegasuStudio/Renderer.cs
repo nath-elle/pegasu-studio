@@ -41,6 +41,7 @@ public struct BrushPreview
     public bool Flip;
     public int Tint;
     public bool Outline; // only the border, to mark the selected object
+    public bool NoEdge;  // the screen draws a flat frame instead of a border that follows the surface
 }
 
 /// <summary>Direct3D 11 renderer that draws into a WPF image, only when asked to.</summary>
@@ -112,6 +113,7 @@ float4 PS(V i) : SV_Target
     if (Extra.w > 0.5)
     {
         float s = Shape(dot(d, Right.xyz), dot(d, Up.xyz), Right.w, Up.w, (int)Normal.w);
+        if (Eye.w > 0 && Normal.w < 2.5) s = max(s, -(s + Eye.w));
         float px = max(fwidth(s), 1e-6);
         if (abs(dot(d, Normal.xyz)) < Center.w && dot(normalize(i.n), Normal.xyz) > 0.15)
         {
@@ -120,9 +122,12 @@ float4 PS(V i) : SV_Target
                 if (Normal.w > 2.5) c.rgb = lerp(c.rgb, sticker.rgb * light, sticker.a * Color.a);
                 else c.rgb = lerp(c.rgb, Color.rgb, 0.45);
             }
-            c.rgb = lerp(c.rgb, float3(1, 1, 1), saturate(1.0 - abs(s) / px) * 0.85);
-            c.rgb = lerp(c.rgb, float3(0, 0, 0), saturate(1.0 - abs(s - 1.5 * px) / px) * 0.5);
-            if (abs(s) < 3 * px) c.a = 1;
+            if (Extra.w < 1.1 || Extra.w > 1.5)
+            {
+                c.rgb = lerp(c.rgb, float3(1, 1, 1), saturate(1.0 - abs(s) / px) * 0.85);
+                c.rgb = lerp(c.rgb, float3(0, 0, 0), saturate(1.0 - abs(s - 1.5 * px) / px) * 0.5);
+                if (abs(s) < 3 * px) c.a = 1;
+            }
         }
     }
     return float4(c.rgb, c.a * Extra.x);
@@ -557,9 +562,9 @@ float4 PS(V i) : SV_Target
         var constants = new Constants
         {
             ViewProj = viewProjection,
-            Eye = new Vector4(eye, 0),
+            Eye = new Vector4(eye, s.Line),
             Flags = new Vector4(detail != null ? 1 : 0, m?.Props.GetValueOrDefault("detailUVMultiplier", 1) ?? 1, shade, clipMode),
-            Extra = new Vector4(alpha, lit ? 0.55f : 0, diffuse == null ? 1 : 0, !show ? 0 : preview.Outline ? 2 : 1),
+            Extra = new Vector4(alpha, lit ? 0.55f : 0, diffuse == null ? 1 : 0, !show ? 0 : preview.Outline ? 2 : preview.NoEdge ? 1.25f : 1),
             Center = new Vector4(s.Center, s.Depth),
             Normal = new Vector4(s.Normal, s.Shape is Tool.Rectangle or Tool.Square ? 1 : s.Shape == Tool.Triangle ? 2 : s.Shape == Tool.Image ? 3 : 0),
             Right = new Vector4(s.Right, s.HalfWidth),

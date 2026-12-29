@@ -17,7 +17,8 @@ public partial class CarView
     private PaintSession _session = new();
     private Color _color = Color.FromRgb(230, 25, 25);
     private readonly List<Color> _recent = new();
-    private readonly DispatcherTimer _autosave = new() { Interval = TimeSpan.FromSeconds(60) };
+    private readonly DispatcherTimer _autosave = new() { Interval = TimeSpan.FromSeconds(10) };
+    private DateTime _lastTouch, _lastSaved = DateTime.Now;
     private bool _changedSinceAutosave, _filling;
 
     private readonly Dictionary<string, FloatPanel> _panels = new();
@@ -52,6 +53,8 @@ public partial class CarView
         });
         _wheel.Picked += FromWheel;
         // The wheel moves the options sideways when they do not fit; over a slider it still adjusts the value.
+        OptionsScroll.SizeChanged += (_, _) => FitOptions();
+        Options.SizeChanged += (_, _) => FitOptions();
         OptionsScroll.MouseWheel += (_, e) => { OptionsScroll.ScrollToHorizontalOffset(OptionsScroll.HorizontalOffset - e.Delta); e.Handled = true; };
         ScrollViewer.SetHorizontalScrollBarVisibility(_layerList, ScrollBarVisibility.Disabled);
         _colorBody.SizeChanged += (_, _) => ArrangeColor();
@@ -93,7 +96,16 @@ public partial class CarView
         SetupObjects();
         SetupDrop();
         SetupView2D();
-        _autosave.Tick += (_, _) => Autosave();
+        _autosave.Tick += (_, _) =>
+        {
+            // Writing a version takes a moment: it waits for the hands to rest.
+            if (DateTime.Now - _lastSaved < TimeSpan.FromSeconds(90) || DateTime.Now - _lastTouch < TimeSpan.FromSeconds(5)) return;
+            Autosave();
+            _lastSaved = DateTime.Now;
+        };
+        PreviewMouseMove += (_, _) => _lastTouch = DateTime.Now;
+        PreviewMouseDown += (_, _) => _lastTouch = DateTime.Now;
+        PreviewKeyDown += (_, _) => _lastTouch = DateTime.Now;
         _autosave.Start();
 
         BuildPanels();
@@ -115,6 +127,7 @@ public partial class CarView
         Settings.Current.Save();
         _renderer?.Dispose();
         _renderer = null;
+        App.ReleaseMemory();
     }
 
     // ---------- layout ----------
@@ -278,6 +291,8 @@ public partial class CarView
         Tool.ObjectEraser => L.T("Borracha de objetos", "Object eraser"),
         Tool.Cut => L.T("Selecionar área", "Select area"),
         Tool.Bucket => L.T("Balde de tinta", "Paint bucket"),
+        Tool.Line => L.T("Linha (L)", "Line (L)"),
+        Tool.Guide => L.T("Grade e régua (H)", "Grid and ruler (H)"),
         Tool.Rectangle => L.T("Retângulo", "Rectangle"),
         Tool.Square => L.T("Quadrado", "Square"),
         Tool.Triangle => L.T("Triângulo", "Triangle"),
@@ -287,6 +302,7 @@ public partial class CarView
     private void SetTool(Tool tool)
     {
         PaintUp();
+        if (_tool == Tool.Line && tool != Tool.Line) ApplyLine(); // a line drawn is not lost
         var previous = _tool;
         _tool = tool;
         MaskToolChanged(previous);
@@ -307,13 +323,21 @@ public partial class CarView
     {
         Toolbar.Children.Clear();
         // Shapes and images live in the inventory.
-        foreach (var tool in new[] { Tool.Transform, Tool.Navigate, Tool.Brush, Tool.Bucket, Tool.Eraser, Tool.ObjectEraser, Tool.Cut, Tool.Picker })
+        foreach (var tool in new[] { Tool.Transform, Tool.Navigate, Tool.Brush, Tool.Line, Tool.Guide, Tool.Bucket, Tool.Eraser, Tool.ObjectEraser, Tool.Cut, Tool.Picker })
         {
             var button = Ui.Button(Ui.Shape(Ui.Icon(tool), Ui.Brush("#EAF4FF")), () => SetTool(tool), tool == _tool, ToolName(tool));
             button.Padding = new Thickness(8);
             button.Margin = new Thickness(0, 0, 0, 3);
             Toolbar.Children.Add(button);
         }
+    }
+
+    private void FitOptions()
+    {
+        if (Options.ActualWidth < 1 || OptionsScroll.ActualWidth < 1) return;
+        var scale = Math.Clamp(OptionsScroll.ActualWidth / Options.ActualWidth, 0.75, 1);
+        if (Options.LayoutTransform is not ScaleTransform now || Math.Abs(now.ScaleX - scale) > 0.001)
+            Options.LayoutTransform = new ScaleTransform(scale, scale);
     }
 
     // Options of the current tool, like the bar on top of image editors.
@@ -324,6 +348,16 @@ public partial class CarView
         _sizeSlider = null;
         _sizeText = null;
         Options.Children.Add(Ui.Group(ToolName(_tool).ToUpperInvariant()));
+        if (_tool == Tool.Guide)
+        {
+            GuideOptions();
+            return;
+        }
+        if (_tool == Tool.Line)
+            Options.Children.Add(_lineDraft
+                ? Ui.Group("", Ui.Button(L.T("Aplicar (Enter)", "Apply (Enter)"), ApplyLine, true),
+                    Ui.Button(L.T("Endireitar", "Straighten"), StraightenLine), Ui.Button(L.T("Cancelar (Esc)", "Cancel (Esc)"), CancelLine))
+                : Ui.Group("", Ui.Label(L.T("Arraste no carro. Shift trava o ângulo", "Drag on the car. Shift locks the angle"))));
 
         if (_tool == Tool.Bucket)
             Options.Children.Add(Ui.Group(L.T("Modo", "Mode"),
@@ -440,6 +474,7 @@ public partial class CarView
             _session.Resize(old => CreateDocument(old.TextureName, 0, 0));
         }
         finally { Mouse.OverrideCursor = null; }
+        App.ReleaseMemory();
         _renderer?.SetSkin(SkinFolder);
         _redraw = true;
         FillLayers();
@@ -842,7 +877,11 @@ public partial class CarView
         if (width < 0) (width, height) = (image.Width, image.Height);
         else if (width == 0)
         {
-            var scale = Math.Max(1.0, (double)Settings.Current.TextureSize / Math.Max(image.Width, image.Height));
+            // Full resolution for the paint; small inner textures get less, or painting the whole car fills the memory.
+            var longest = Math.Max(image.Width, image.Height);
+            var chosen = Settings.Current.TextureSize;
+            var target = _sharp.Count == 0 || _sharp.Contains(name) ? chosen : Math.Min(Math.Min(chosen, 2048), longest * 4);
+            var scale = Math.Max(1.0, (double)target / longest);
             width = (int)(image.Width * scale);
             height = (int)(image.Height * scale);
         }
@@ -861,11 +900,13 @@ public partial class CarView
         _draft = null;
         _settle.Stop();
         _selectedLayer = null;
+        _lineDraft = false;
         _session = session;
         _session.Resolve = Resolve;
         _session.Occluders = () => _renderer?.Meshes ?? (IReadOnlyList<GpuMesh>)Array.Empty<GpuMesh>();
         _paintLayer = null;
         _session.Caching = IsMaskTool(_tool);
+        App.ReleaseMemory();
         _renderer?.SetSkin(SkinFolder);
         _unsupported.Clear();
         _flatUnpainted = null;
@@ -942,6 +983,7 @@ public partial class CarView
     {
         if (_tool == Tool.Cut) FinishCut(); // the faint preview must not go into the skin
         PaintUp();
+        ApplyLine();
         var name = _folderName.Text.Trim();
         try
         {

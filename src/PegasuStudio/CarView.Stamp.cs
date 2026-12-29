@@ -19,6 +19,10 @@ public partial class CarView
     private Slider _stampBend = null!;
     private readonly TextBlock _stampBendText = new();
     private bool _fromCamera;                // next stamp projected from the camera
+    private bool _outline;                   // next shape as an outline only
+    private float _outlineWidth = 0.08f;     // share of its smaller side
+    private Slider _stampLine = null!;
+    private readonly TextBlock _stampLineText = new();
 
     private void SetupStamp()
     {
@@ -78,6 +82,12 @@ public partial class CarView
         Row(_stampStretchText, _stampStretch, () => { if (Adjusting) Edit(d => d with { Width = (float)(d.Height * RatioOf(d)) }, true); else _aspect = 1; });
         Row(_stampOpacityText, _stampOpacity, null);
         Row(_stampAngleText, _stampAngle, () => { if (Adjusting) Edit(d => d with { Angle = 0 }, true); else _angle = 0; });
+        _stampLine = Make(0.01, 0.3, v =>
+        {
+            if (Adjusting) Edit(d => d with { Line = (float)v }, false);
+            else _outlineWidth = (float)v;
+        });
+        Row(_stampLineText, _stampLine, null);
         _stampBend = Make(-360, 360, v => SetBend((float)(Math.Round(v / 5) * 5)));
         Row(_stampBendText, _stampBend, () => SetBend(0));
         for (var i = 0; i < Adjustments.Length; i++)
@@ -157,7 +167,13 @@ public partial class CarView
         var look = decal?.Look ?? _look;
         for (var i = 0; i < Adjustments.Length; i++) _adjustments[i].Slider.Value = Adjustments[i].Get(look);
         _stampBend.Value = bend;
+        var shape = decal?.Shape ?? _tool;
+        var isShape = shape is Tool.Rectangle or Tool.Square or Tool.Triangle or Tool.Circle;
+        var line = decal?.Line ?? (_outline ? _outlineWidth : 0);
+        _stampLine.Value = line > 0 ? line : _outlineWidth;
         _fillingStamp = false;
+        _stampLineText.Visibility = ((FrameworkElement)_stampLine.Parent).Visibility = isShape && line > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _stampLineText.Text = L.T($"Espessura do contorno: {line * 100:0}%", $"Outline width: {line * 100:0}%");
         var curves = decal != null ? decal.Shape == Tool.Image : _tool == Tool.Image;
         _stampBendText.Visibility = ((FrameworkElement)_stampBend.Parent).Visibility = curves ? Visibility.Visible : Visibility.Collapsed;
         _stampBendText.Text = L.T($"Curvar: {bend:0}°", $"Curve: {bend:0}°");
@@ -188,6 +204,19 @@ public partial class CarView
         }, flip, L.T("Espelha a imagem na horizontal", "Mirrors the image horizontally")));
         _stampToggles.Children.Add(Ui.Button(L.T("Alinhar horizontalmente", "Align horizontally"), () => { _straight = !_straight; DrawOptions(); FillStamp(); }, _straight,
             L.T("Alinhada com o horizonte e o carro", "Level with the horizon and the car")));
+
+        var kind = decal?.Shape ?? _tool;
+        if (kind is Tool.Rectangle or Tool.Square or Tool.Triangle or Tool.Circle)
+        {
+            var hollow = decal != null ? decal.Line > 0 : _outline;
+            _stampToggles.Children.Add(Ui.Button(L.T("Só contorno", "Outline only"), () =>
+            {
+                if (Adjusting) Edit(d => d with { Line = d.Line > 0 ? 0 : _outlineWidth }, true);
+                else _outline = !_outline;
+                FillStamp();
+                _redraw = true;
+            }, hollow, L.T("Desenha só a borda da forma", "Draws only the edge of the shape")));
+        }
 
         var camera = decal?.Camera ?? _fromCamera;
         _stampToggles.Children.Add(Ui.Button(camera ? L.T("Alinhar à câmera", "Align to camera") : L.T("Alinhar à superfície", "Align to surface"),

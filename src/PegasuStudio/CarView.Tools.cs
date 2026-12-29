@@ -1,4 +1,5 @@
 using System;
+using System.Text.RegularExpressions;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -17,12 +18,84 @@ public partial class CarView
     private readonly List<Segment> _strokePath = new();
 
     // The texture that holds the paint of the body.
-    private List<string> BodyTexture() => _renderer == null ? new List<string>()
-        : _renderer.Meshes.Where(m => Paintable(m) && m.Material != null)
-            .GroupBy(m => m.Diffuse!, StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(g => g.Sum(m => (long)m.Mesh.Indices.Length
-                * (m.Material!.Shader.Contains("damage") || m.Material.Props.GetValueOrDefault("useDetail") > 0.5f ? 100 : 1)))
-            .Select(g => g.Key).Take(1).ToList();
+    private List<string>? _body;          // the paint of the car, biggest first
+    private HashSet<string> _sharp = new(StringComparer.OrdinalIgnoreCase); // textures worth the full resolution
+
+    private List<string> BodyTexture()
+    {
+        FindBody();
+        return _body ?? new List<string>();
+    }
+
+    // The body paint is what is seen from outside, wherever the interior has more triangles or the same shader.
+    private void FindBody()
+    {
+        if (_body != null || _renderer == null) return;
+        var all = _renderer.Meshes;
+        if (all.Count == 0) return;
+        var low = all.Aggregate(new Vector3(float.MaxValue), (v, m) => Vector3.Min(v, m.Min));
+        var high = all.Aggregate(new Vector3(float.MinValue), (v, m) => Vector3.Max(v, m.Max));
+        var centre = (low + high) / 2;
+        var size = high - low;
+        var half = MathF.Max(size.X, MathF.Max(size.Y, size.Z)) / 2 + 0.1f;
+        var sides = new[] { Vector3.UnitX, -Vector3.UnitX, Vector3.UnitZ, -Vector3.UnitZ, Vector3.UnitY };
+        var seen = sides.AsParallel().AsOrdered().Select(n =>
+        {
+            var up = MathF.Abs(n.Y) > 0.5f ? Vector3.UnitZ : Vector3.UnitY;
+            return Shield.Build(all, centre, n, Vector3.Cross(up, n), up, half, half);
+        }).ToArray();
+
+        // Textures that the skins of the car replace are the ones meant to be painted.
+        var replaced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var skins = Path.Combine(_folder, "skins");
+            if (Directory.Exists(skins))
+                foreach (var skin in Directory.GetDirectories(skins))
+                    if (!File.Exists(Path.Combine(skin, "pegasu.skin")))
+                        foreach (var file in Directory.GetFiles(skin))
+                            replaced.Add(Path.GetFileName(file));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { App.Log(e); }
+
+        var found = new List<(string Name, double Score, bool Likely)>();
+        foreach (var group in all.Where(m => Paintable(m) && m.Material != null).GroupBy(m => m.Diffuse!, StringComparer.OrdinalIgnoreCase))
+        {
+            double area = 0;
+            foreach (var gpu in group)
+            {
+                var mesh = gpu.Mesh;
+                for (var i = 0; i + 2 < mesh.Indices.Length; i += 3)
+                {
+                    int ia = mesh.Indices[i], ib = mesh.Indices[i + 1], ic = mesh.Indices[i + 2];
+                    Vector3 a = mesh.Positions[ia], b = mesh.Positions[ib], c = mesh.Positions[ic];
+                    var normal = Vector3.Normalize(mesh.Normals[ia] + mesh.Normals[ib] + mesh.Normals[ic]);
+                    var middle = (a + b + c) / 3;
+                    for (var k = 0; k < sides.Length; k++)
+                        if (Vector3.Dot(normal, sides[k]) > 0.5f && !seen[k].Hidden(middle))
+                        {
+                            area += Vector3.Cross(b - a, c - a).Length() / 2;
+                            break;
+                        }
+                }
+            }
+            var damage = group.Any(m => m.Material!.Shader.Contains("damage", StringComparison.OrdinalIgnoreCase));
+            var named = group.Key.ToLowerInvariant();
+            var inSkins = replaced.Contains(Path.GetFileName(group.Key));
+            var score = area * (inSkins ? 5 : 1) * (damage ? 3 : 1)
+                * (group.Any(m => m.Material!.Props.GetValueOrDefault("useDetail") > 0.5f) ? 2 : 1)
+                * (Regex.IsMatch(named, "skin|body|paint|livery|carpaint") ? 2 : 1)
+                * (Regex.IsMatch(named, "interior|cockpit|(?<![a-z])int(?![a-z])|glass|tyre|tire|(?<![a-z])rim|wheel|light|engine|chassis|carbon|plate|badge|seat|dash") ? 0.15 : 1);
+            found.Add((group.Key, score, inSkins || damage));
+        }
+        var best = found.Count == 0 ? 0 : found.Max(f => f.Score);
+        _body = found.OrderByDescending(f => f.Score)
+            .Where(f => f.Score > 0 && (f.Score >= best || (f.Likely && f.Score >= best * 0.25)))
+            .Select(f => f.Name).ToList();
+        if (_body.Count == 0 && found.Count > 0) _body.Add(found[0].Name);
+        _sharp = new HashSet<string>(found.Where(f => f.Likely || f.Score >= best * 0.1).Select(f => f.Name).Concat(_body),
+            StringComparer.OrdinalIgnoreCase);
+    }
 
     // Where the surfaces that use a texture lie on it.
     private IEnumerable<(Vector2, Vector2, Vector2)> Triangles(string texture)
@@ -68,10 +141,13 @@ public partial class CarView
         if (_renderer == null) return;
         PaintUp();
         _session.Begin(new Layer { Name = L.T("Base branca", "White base"), Icon = Tool.Bucket, Color = 0xFFFFFFFF });
-        foreach (var name in BodyTexture())
+        // With parts chosen, only they turn white: the way out when a car hides its paint from the search.
+        var picked = _isolate && _chosen.Count > 0 ? _chosen.Where(Paintable).ToList() : null;
+        var names = picked?.Select(m => m.Diffuse!).Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? BodyTexture();
+        foreach (var name in names)
             if (DocumentFor(name) is { } doc)
-                _session.Fill(doc, _renderer.Meshes.Where(m => name.Equals(m.Diffuse, StringComparison.OrdinalIgnoreCase)).ToList(),
-                    Colors.White, 1, 2);
+                _session.Fill(doc, (picked ?? (IEnumerable<GpuMesh>)_renderer.Meshes)
+                    .Where(m => name.Equals(m.Diffuse, StringComparison.OrdinalIgnoreCase)).ToList(), Colors.White, 1, 2);
         _session.End(L.T("Pintura em branco", "Blank paint"));
         _changedSinceAutosave = _redraw = true;
         FillLayers();

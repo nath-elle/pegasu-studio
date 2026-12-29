@@ -90,6 +90,17 @@ Bibliotecas: Vortice.Windows (MIT).
 - Botão **Gerar template de skin** na tela inicial: abre o carro já com a carroceria branca.
 - A opção "Começar de uma pintura em branco" do menu Arquivo passou a se chamar **Gerar template de skin**.
 
+## Versão 0.7.0
+
+- **Memória:** só a pintura da lataria usa a resolução cheia; texturas pequenas do interior usam menos. O histórico de desfazer é comprimido e tem limite. A margem das texturas ocupa muito menos memória e prepara mais rápido.
+- O contador no canto mostra também a RAM usada.
+- **Gerar template de skin:** procura a lataria pelo que se vê de fora do carro. Se errar, escolha as peças e gere de novo.
+- Adesivo selecionado ou alinhado à câmera: a moldura é reta e não acompanha mais a superfície.
+- A barra de cima encolhe um pouco em vez de cortar botões.
+- Formas com opção **Só contorno** e espessura.
+- **Linha (L):** arraste para traçar; Shift trava o ângulo; puxe o ponto do meio para curvar; Enter aplica.
+- **Grade e régua (H):** guias que flutuam sobre o carro, sem pintar nada (grade, terços ou régua; distância, giro e espelho).
+
 ## Baixar o programa
 Aba **Actions** → execução mais recente com ✓ → **Artifacts** → `PEGASU-Studio-win64`.
 
