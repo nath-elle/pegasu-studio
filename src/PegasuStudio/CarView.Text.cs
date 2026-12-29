@@ -234,6 +234,7 @@ public partial class CarView
             return bytes;
         }
 
+        var edge = style.Outline * size;
         var letters = new DrawingVisual();
         using (var draw = letters.RenderOpen())
         {
