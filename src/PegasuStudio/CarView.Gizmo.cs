@@ -161,7 +161,7 @@ public partial class CarView
     {
         if (!Settings.Current.ShowBeyond) return;
         if (_tool == Tool.Transform && SelectedDecal is { Shape: Tool.Image, Visible: true } d
-            && Vector3.Dot(d.Normal, Eye - d.Center) > 0 && PictureOf(d.Asset, d.Bend, 1024) is { } selected)
+            && Vector3.Dot(d.Normal, Eye - d.Center) > 0 && PictureOf(d.Asset, d.Look, 1024) is { } selected)
             Overlay(d.ToStamp(), selected, d.Flip, 0.35);
         else if (_tool == Tool.Image && _preview.Active && _picture != null)
             Overlay(_preview.Stamp, _picture, _preview.Flip, 0.35);
@@ -174,7 +174,7 @@ public partial class CarView
         var decal = g.Layer.Objects[g.Index];
         if (Vector3.Dot(decal.Normal, Eye - decal.Center) <= 0) return;
         var s = decal.ToStamp();
-        if (decal.Shape == Tool.Image && PictureOf(decal.Asset, decal.Bend, 1024) is { } picture) Overlay(s, picture, decal.Flip, 0.25);
+        if (decal.Shape == Tool.Image && PictureOf(decal.Asset, decal.Look, 1024) is { } picture) Overlay(s, picture, decal.Flip, 0.25);
         Point? At(float x, float y) => ToScreen(s.Center + s.Right * x + s.Up * y);
         void Box(System.Numerics.Vector2 a, System.Numerics.Vector2 b, string colour, string? fill)
         {
@@ -288,7 +288,7 @@ public partial class CarView
     // The picture of the live copy, with its erased and cut parts applied.
     private Picture? LivePicture(Decal decal)
     {
-        if (decal.Shape != Tool.Image || PictureOf(decal.Asset, decal.Bend, _draft == null ? 4096 : 1024) is not { } picture) return null;
+        if (decal.Shape != Tool.Image || PictureOf(decal.Asset, decal.Look, _draft == null ? 4096 : 1024) is not { } picture) return null;
         if (_draft == null || decal.Mask is not { } mask) return picture;
         if (_liveSource == picture && _liveMask == mask && _liveFlip == decal.Flip) return _livePicture;
         var level = picture.Levels[0];

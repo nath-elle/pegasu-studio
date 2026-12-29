@@ -348,7 +348,7 @@ public partial class CarView
         {
             _size = Math.Clamp(_size * now.Height / old.Height, 0.001, 20);
             _asset = id;
-            _picture = PictureOf(id, _bend, 2048);
+            _picture = PictureOf(id, _look, 2048);
             FillAdjust();
             _redraw = true;
         }

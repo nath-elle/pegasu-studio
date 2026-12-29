@@ -508,6 +508,58 @@ public partial class CarView
         Change(s => s.GoTo(start));
     }
 
+    private void ToolsTest(Point centre, Action<bool, string> check)
+    {
+        var start = _session.Position;
+        var hit = Raycast(centre, IsTarget)!.Value;
+        Color Here() => _session.Documents[hit.Mesh.Diffuse!].Sample(hit.Uv);
+        var purple = Color.FromRgb(120, 40, 200);
+        SetTool(Tool.Bucket);
+        SetColor(purple, false);
+        _bucketTint = false;
+        PaintDown(centre);
+        check(Here().Equals(purple), $"bucket fills the part ({Here()})");
+        Undo();
+        check(!Here().Equals(purple), "bucket undone");
+
+        // Paint reaches the unused texels beside a surface, so it holds when seen from far away.
+        var doc = new PaintDocument("gutter.dds", new Pixels(256, 256, new byte[256 * 256 * 4]), null, 1);
+        doc.SetCoverage(new[] { (new System.Numerics.Vector2(0.4f, 0.4f), new System.Numerics.Vector2(0.6f, 0.4f), new System.Numerics.Vector2(0.4f, 0.6f)) });
+        var layer = new Layer();
+        var data = layer.Data["gutter.dds"] = new byte[256 * 256 * 4];
+        for (var y = 90; y < 170; y++)
+        for (var x = 90; x < 170; x++) { data[(y * 256 + x) * 4 + 2] = 255; data[(y * 256 + x) * 4 + 3] = 255; }
+        for (var i = 0; i < 256 * 256; i++) if (i % 256 < 101 || i / 256 < 101) data[i * 4 + 3] = 0;
+        doc.Compose(new Int32Rect(0, 0, 256, 256), new[] { layer });
+        check(doc.Composed[(110 * 256 + 90) * 4 + 2] == 255 && doc.Composed[(110 * 256 + 20) * 4 + 2] == 0, "paint padded around surfaces");
+
+        _editableStroke = true;
+        SetTool(Tool.Brush);
+        SetSize(0.1);
+        var objects = _session.Layers.Sum(l => l.Objects.Count);
+        PaintDown(centre);
+        PaintMove(centre + new System.Windows.Vector(80, 0));
+        PaintUp();
+        check(_session.Layers.Sum(l => l.Objects.Count) == objects + 1 && Here().Equals(purple), $"stroke becomes an object ({Here()})");
+        _editableStroke = false;
+        Undo();
+        check(_session.Layers.Sum(l => l.Objects.Count) == objects, "stroke object undone");
+
+        BlankPaint();
+        var white = Here();
+        check(white.R == white.G && white.G == white.B, $"blank paint is colourless ({white})");
+
+        SetTool(Tool.Transform);
+        SetColor(purple, false);
+        var picture = new Picture("x", Array.Empty<byte>(), new Pixels(2, 2, new byte[] { 100, 100, 100, 255, 100, 100, 100, 255, 100, 100, 100, 255, 100, 100, 100, 255 }));
+        check(Adjuster.Make(picture, new Look(Bright: 0.2f), 4096).Levels[0].Data[0] == 151, "brightness adjusts the picture");
+        var camera = new Stamp(default, System.Numerics.Vector3.UnitZ, System.Numerics.Vector3.UnitX, System.Numerics.Vector3.UnitY,
+            Tool.Image, 0.2f, 0.1f);
+        check((camera with { Deep = true }).Depth > camera.Depth * 2, "camera projection reaches deeper");
+        Change(s => s.GoTo(start));
+        SetTool(Tool.Brush);
+    }
+
     internal async Task SelfTest(string folder, string log)
     {
         void Say(string text) => File.AppendAllText(log, text + "\n");
@@ -594,6 +646,7 @@ public partial class CarView
         MirrorTest(centre, Check);
         await TextTest(Check);
         await NewTest(centre, Check);
+        ToolsTest(centre, Check);
         var layers = _session.Layers.Count;
 
         _folderName.Text = "pegasu_selftest";

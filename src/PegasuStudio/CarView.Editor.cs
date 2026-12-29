@@ -207,6 +207,7 @@ public partial class CarView
         {
             (L.T("Salvar como skin   Ctrl+S", "Save as skin   Ctrl+S"), false, SaveSkin),
             (L.T("Salvar projeto…", "Save project…"), false, SaveProject),
+            (L.T("Começar de uma pintura em branco", "Start from a blank paint"), false, BlankPaint),
             (L.T("Abrir projeto…", "Open project…"), false, OpenProject)
         }.Concat(RecoveryItems())));
         menus.Children.Add(Ui.Menu(L.T("Editar", "Edit"), () => new (string, bool, Action)[]
@@ -275,7 +276,8 @@ public partial class CarView
         Tool.Image => L.T("Imagem", "Image"),
         Tool.Transform => L.T("Ponteiro", "Pointer"),
         Tool.ObjectEraser => L.T("Borracha de objetos", "Object eraser"),
-        Tool.Cut => L.T("Aplicar manualmente", "Apply by hand"),
+        Tool.Cut => L.T("Selecionar área", "Select area"),
+        Tool.Bucket => L.T("Balde de tinta", "Paint bucket"),
         Tool.Rectangle => L.T("Retângulo", "Rectangle"),
         Tool.Square => L.T("Quadrado", "Square"),
         Tool.Triangle => L.T("Triângulo", "Triangle"),
@@ -305,7 +307,7 @@ public partial class CarView
     {
         Toolbar.Children.Clear();
         // Shapes and images live in the inventory.
-        foreach (var tool in new[] { Tool.Transform, Tool.Navigate, Tool.Brush, Tool.Eraser, Tool.ObjectEraser, Tool.Cut, Tool.Picker })
+        foreach (var tool in new[] { Tool.Transform, Tool.Navigate, Tool.Brush, Tool.Bucket, Tool.Eraser, Tool.ObjectEraser, Tool.Cut, Tool.Picker })
         {
             var button = Ui.Button(Ui.Shape(Ui.Icon(tool), Ui.Brush("#EAF4FF")), () => SetTool(tool), tool == _tool, ToolName(tool));
             button.Padding = new Thickness(8);
@@ -323,7 +325,19 @@ public partial class CarView
         _sizeText = null;
         Options.Children.Add(Ui.Group(ToolName(_tool).ToUpperInvariant()));
 
-        if (_tool is not (Tool.Navigate or Tool.Picker or Tool.Transform) && !IsStamp(_tool) && !(_tool == Tool.Cut && _cutBox))
+        if (_tool == Tool.Bucket)
+            Options.Children.Add(Ui.Group(L.T("Modo", "Mode"),
+                Ui.Button(L.T("Tingir", "Tint"), () => { _bucketTint = true; DrawOptions(); }, _bucketTint,
+                    L.T("Colore mantendo sombras e costuras da textura", "Colours keeping the shading and seams of the texture")),
+                Ui.Button(L.T("Recolorir", "Recolour"), () => { _bucketTint = false; DrawOptions(); }, !_bucketTint,
+                    L.T("Troca tudo pela cor atual", "Replaces everything with the current colour"))));
+        if (_tool == Tool.Bucket)
+            Options.Children.Add(Ui.Group(L.T("Opacidade", "Opacity"), Ui.Slider(0.02, 1, _opacity, v => _opacity = v, 80)));
+        if (_tool == Tool.Brush)
+            Options.Children.Add(Ui.Group("", Ui.Button(L.T("Traço editável", "Editable stroke"), () => { _editableStroke = !_editableStroke; DrawOptions(); },
+                _editableStroke, L.T("Cada traço vira um objeto: depois dá para mover, girar, redimensionar e recolorir",
+                    "Each stroke becomes an object: move, turn, resize and recolour it later"))));
+        if (_tool is not (Tool.Navigate or Tool.Picker or Tool.Transform or Tool.Bucket) && !IsStamp(_tool) && !(_tool == Tool.Cut && _cutBox))
         {
             // Logarithmic: fine control from 1 mm to 2 m.
             _sizeSlider = Ui.Slider(0, 1, Math.Log(_size / 0.001) / Math.Log(2000), t => SetSize(0.001 * Math.Pow(2000, t), false), 130);
@@ -337,11 +351,6 @@ public partial class CarView
                 Options.Children.Add(Ui.Group(L.T("Dureza", "Hardness"), Ui.Slider(0, 1, _hardness, v => _hardness = v, 80)));
             Options.Children.Add(Ui.Group(L.T("Opacidade", "Opacity"), Ui.Slider(0.02, 1, _opacity, v => _opacity = v, 80)));
         }
-        if (IsStamp(_tool))
-            Options.Children.Add(Ui.Group("", Ui.Button(L.T("Nova camada", "New layer"),
-                () => { _shapeLayer = !_shapeLayer; DrawOptions(); }, _shapeLayer, L.T("Cada objeto entra numa camada própria", "Each object gets its own layer")),
-                Ui.Button(L.T("Aplicar à mão", "Apply by hand"), () => { _cutOnPlace = !_cutOnPlace; DrawOptions(); }, _cutOnPlace,
-                    L.T("Depois de colocar, escolha com pincel ou área o que fica", "After placing, choose what stays with a brush or a rectangle"))));
         if (_tool == Tool.Cut)
             Options.Children.Add(Ui.Group(L.T("Aplicar", "Apply"),
                 Ui.Button(L.T("Pincel", "Brush"), () => { _cutBox = false; DrawOptions(); }, !_cutBox),
@@ -352,7 +361,7 @@ public partial class CarView
                 Ui.Button(L.T("Tirar", "Remove"), () => { _cutRemoves = true; DrawOptions(); }, _cutRemoves),
                 Ui.Button(L.T("Mostrar tudo", "Show all"), ClearMask),
                 Ui.Button(L.T("Concluir (Enter)", "Done (Enter)"), FinishCut, true)));
-        if (_tool is not (Tool.Picker or Tool.Transform) && !IsMaskTool(_tool))
+        if (_tool is not (Tool.Picker or Tool.Transform or Tool.Bucket) && !IsMaskTool(_tool))
         {
             var parts = new List<UIElement>
             {
@@ -363,14 +372,6 @@ public partial class CarView
             else if (_isolate) parts.Add(Ui.Label(L.T("  clique numa peça", "  click a part")));
             Options.Children.Add(Ui.Group(L.T("Peças", "Parts"), parts.ToArray()));
         }
-        if (_tool == Tool.Transform || IsStamp(_tool))
-            Options.Children.Add(Ui.Group("", Ui.Button(L.T("Ver além do carro", "See beyond the car"), () =>
-            {
-                Settings.Current.ShowBeyond = !Settings.Current.ShowBeyond;
-                Settings.Current.Save();
-                _redraw = true;
-                DrawOptions();
-            }, Settings.Current.ShowBeyond, L.T("Mostra a imagem inteira por cima, inclusive o que passa da lataria", "Shows the whole picture, past the bodywork too"))));
         if (_tool == Tool.Transform)
             Options.Children.Add(Ui.Group("", Ui.Button(L.T("Alinhar", "Align"), ToggleSnap, Settings.Current.Snap,
                 L.T("Ligado: ao mover, encaixa na altura e no eixo de outras estampas e no meio do carro; ao girar, encaixa de 45° em 45°.",
@@ -382,8 +383,8 @@ public partial class CarView
             Ui.Button(L.T("Espelhar", "Mirror"), () => { _mirror = !_mirror; DrawOptions(); }, _mirror,
                 L.T("Pinta ou cola também no outro lado do carro", "Also paints or places on the other side of the car"))
         };
-        if (!IsStamp(_tool)) // stamps have it in the adjust window
-            sides.Add(Ui.Button(L.T("Não atravessar", "Front only"), ToggleFront, Settings.Current.FrontOnly,
+        if (!IsStamp(_tool) && _tool != Tool.Bucket) // stamps have it in the adjust window
+            sides.Add(Ui.Button(L.T("Não ultrapassar superfície", "Stay on the surface"), ToggleFront, Settings.Current.FrontOnly,
                 L.T("Não pinta o que está escondido atrás da lataria", "Leaves surfaces behind the bodywork alone")));
         if (_mirror && IsStamp(_tool))
             sides.Insert(1, Ui.Button(L.T("Invertido", "Reversed"), () => { _mirrorReversed = !_mirrorReversed; DrawOptions(); }, _mirrorReversed,
@@ -792,11 +793,7 @@ public partial class CarView
         if (_renderer == null) return;
         var names = _isolate && _chosen.Count > 0
             ? _chosen.Where(m => m.Diffuse != null).Select(m => m.Diffuse!).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
-            : _renderer.Meshes.Where(m => Paintable(m) && m.Material != null)
-                .GroupBy(m => m.Diffuse!, StringComparer.OrdinalIgnoreCase)
-                .OrderByDescending(g => g.Sum(m => (long)m.Mesh.Indices.Length
-                    * (m.Material!.Shader.Contains("damage") || m.Material.Props.GetValueOrDefault("useDetail") > 0.5f ? 100 : 1)))
-                .Select(g => g.Key).Take(1).ToList();
+            : BodyTexture();
         var layer = new Layer { Name = L.T("Cor base ", "Base colour ") + _hex.Text, Icon = Tool.Square, Color = Argb(_color) };
         foreach (var name in names)
         {
@@ -851,7 +848,9 @@ public partial class CarView
         }
         var detail = material.Props.GetValueOrDefault("useDetail") > 0.5f && material.BlendMode != 1
             && material.Textures.TryGetValue("txDetail", out var d) ? Read(d) : null;
-        return new PaintDocument(name, image.Resize(width, height), detail, material.Props.GetValueOrDefault("detailUVMultiplier", 1));
+        var document = new PaintDocument(name, image.Resize(width, height), detail, material.Props.GetValueOrDefault("detailUVMultiplier", 1));
+        document.SetCoverage(Triangles(name));
+        return document;
     }
 
     // ---------- skins and saving ----------

@@ -144,7 +144,7 @@ public partial class CarView
             right = Vector3.Transform(right, turn);
         }
         var width = (float)PendingWidth / 2;
-        return new Stamp(hit.Point, normal, right, up, shape, width, half);
+        return new Stamp(hit.Point, normal, right, up, shape, width, half) { Deep = _fromCamera };
     }
 
     // The textures a run of segments would reach, with the parts that use each one.
@@ -197,6 +197,7 @@ public partial class CarView
     {
         if (segments.Count == 0) return;
         if (IsMaskTool(_tool)) { ApplyMask(segments); return; }
+        if (_tool == Tool.Brush && _editableStroke) _strokePath.AddRange(segments);
         if (_mirror) segments = segments.Concat(segments.Select(s => Across(s))).ToList();
         _session.FrontOnly = Settings.Current.FrontOnly;
         var layer = _session.ActiveLayer;
@@ -218,6 +219,7 @@ public partial class CarView
         if (_tool == Tool.Navigate || _renderer == null) return false;
         if (_tool == Tool.Transform) return Grab(at);
         if (IsMaskTool(_tool)) return MaskDown(at);
+        if (_tool == Tool.Bucket) return BucketDown(at);
         if (_tool == Tool.Picker)
         {
             if (Raycast(at, m => m.Diffuse != null) is { } picked && DocumentFor(picked.Mesh.Diffuse!) is { } source)
@@ -236,6 +238,7 @@ public partial class CarView
         if (_tool is Tool.Brush or Tool.Eraser)
         {
             var stamp = StampAt(hit);
+            _strokePath.Clear();
             _session.Begin();
             _painting = true;
             _lastPoint = stamp.Center;
@@ -302,7 +305,13 @@ public partial class CarView
         _painting = false;
         _lastPoint = null;
         if (_maskBefore != null) EndMaskStroke();
-        else _session.End(ToolName(_tool));
+        else
+        {
+            var last = _session.History.Count > 0 ? _session.History[_session.Position - 1 < 0 ? 0 : _session.Position - 1] : null;
+            _session.End(ToolName(_tool));
+            var added = _session.Position > 0 && _session.History[_session.Position - 1] != last;
+            if (_tool == Tool.Brush && _editableStroke && added) StrokeToObject();
+        }
         _changedSinceAutosave = true;
         FillLayers();
     }
@@ -311,7 +320,7 @@ public partial class CarView
     private void Hover(Point at)
     {
         if (_tool == Tool.Transform) return;
-        var show = _tool is not (Tool.Navigate or Tool.Picker) && (_tool != Tool.Image || _picture != null)
+        var show = _tool is not (Tool.Navigate or Tool.Picker or Tool.Bucket) && (_tool != Tool.Image || _picture != null)
             && (!_isolate || _chosen.Count > 0);
         if (_tool == Tool.Cut && _cutBox) show = false; // the rectangle shows itself
         if (show && Raycast(at, IsTarget) is { } hit)
@@ -401,7 +410,7 @@ public partial class CarView
     private void Wheel(object sender, MouseWheelEventArgs e)
     {
         var up = e.Delta > 0;
-        var painting = _tool is not (Tool.Navigate or Tool.Picker or Tool.Transform);
+        var painting = _tool is not (Tool.Navigate or Tool.Picker or Tool.Transform or Tool.Bucket);
         if (Adjusting && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift | ModifierKeys.Alt)) != 0)
         {
             var factor = up ? 1.01f : 1 / 1.01f;
@@ -463,6 +472,7 @@ public partial class CarView
             else if (e.Key == Key.T) SetTool(Tool.Transform);
             else if (e.Key == Key.O) SetTool(Tool.ObjectEraser);
             else if (e.Key == Key.C) SetTool(Tool.Cut);
+            else if (e.Key == Key.G) SetTool(Tool.Bucket);
             else if (e.Key == Key.Enter && _tool == Tool.Cut) FinishCut();
             else if (e.Key == Key.OemOpenBrackets) SetSize(_size * 0.87);
             else if (e.Key == Key.Oem6) SetSize(_size * 1.15);

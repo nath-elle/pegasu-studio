@@ -3,6 +3,52 @@ using System.Threading.Tasks;
 
 namespace PegasuStudio;
 
+/// <summary>Everything that changes the pixels of a stamp's picture before it goes on the car.</summary>
+public readonly record struct Look(float Bend = 0, float Bright = 0, float Contrast = 0, float Saturation = 0, float Sharp = 0)
+{
+    public bool Colours => Bright != 0 || Contrast != 0 || Saturation != 0 || Sharp != 0;
+}
+
+/// <summary>Brightness, contrast, saturation and sharpness of a picture.</summary>
+public static class Adjuster
+{
+    public static Picture Make(Picture source, Look look, int largest)
+    {
+        var level = source.Levels.Find(l => Math.Max(l.Width, l.Height) <= largest)!;
+        int w = level.Width, h = level.Height;
+        var from = level.Data;
+        var data = (byte[])from.Clone();
+        var contrast = look.Contrast >= 0 ? 1 + look.Contrast * 2 : 1 + look.Contrast;
+        Parallel.For(0, h, y =>
+        {
+            Span<float> c = stackalloc float[3];
+            for (var x = 0; x < w; x++)
+            {
+                var at = (y * w + x) * 4;
+                if (from[at + 3] == 0) continue;
+                for (var k = 0; k < 3; k++) c[k] = from[at + k];
+                if (look.Sharp > 0)
+                    for (var k = 0; k < 3; k++)
+                    {
+                        float sum = 0, weight = 0;
+                        for (var j = Math.Max(0, y - 1); j <= Math.Min(h - 1, y + 1); j++)
+                        for (var i = Math.Max(0, x - 1); i <= Math.Min(w - 1, x + 1); i++)
+                        {
+                            var n = (j * w + i) * 4;
+                            sum += from[n + k] * from[n + 3];
+                            weight += from[n + 3];
+                        }
+                        c[k] += (c[k] - sum / weight) * look.Sharp * 2;
+                    }
+                for (var k = 0; k < 3; k++) c[k] = (c[k] - 128) * contrast + 128 + look.Bright * 255;
+                var grey = 0.114f * c[0] + 0.587f * c[1] + 0.299f * c[2];
+                for (var k = 0; k < 3; k++) data[at + k] = (byte)Math.Clamp(grey + (c[k] - grey) * (1 + look.Saturation) + 0.5f, 0, 255);
+            }
+        });
+        return new Picture($"{source.Id}@colours", source.File, new Pixels(w, h, data));
+    }
+}
+
 /// <summary>Curves a picture into an arc: its middle line keeps its length and turns by the given angle.</summary>
 public static class Bender
 {

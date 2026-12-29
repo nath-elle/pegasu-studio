@@ -8,13 +8,19 @@ using System.Windows.Media;
 
 namespace PegasuStudio;
 
-public enum Tool { Navigate, Brush, Eraser, Picker, Rectangle, Square, Triangle, Circle, Image, Transform, ObjectEraser, Cut }
+public enum Tool { Navigate, Brush, Eraser, Picker, Rectangle, Square, Triangle, Circle, Image, Transform, ObjectEraser, Cut, Bucket }
 
 /// <summary>A brush mark or shape placed on the car surface.</summary>
 public readonly record struct Stamp(Vector3 Center, Vector3 Normal, Vector3 Right, Vector3 Up,
     Tool Shape, float HalfWidth, float HalfHeight)
 {
-    public float Depth => MathF.Max(HalfWidth, HalfHeight) * 0.6f + 0.02f;
+    /// <summary>Projected along the line of sight: it has to reach surfaces that run away from the viewer.</summary>
+    public bool Deep { get; init; }
+
+    public float Depth => Deep ? Reach * 2 + 0.1f : MathF.Max(HalfWidth, HalfHeight) * 0.6f + 0.02f;
+
+    /// <summary>Radius around the centre that holds everything the stamp can touch.</summary>
+    public float Bound => Deep ? MathF.Sqrt(Reach * Reach + Depth * Depth) : Reach;
 
     public float Reach => MathF.Sqrt(HalfWidth * HalfWidth + HalfHeight * HalfHeight);
 
@@ -63,6 +69,12 @@ public sealed record Decal
     public bool Loose { get; init; }             // the pair exists but each half moves alone
     public bool Reversed { get; init; }          // the pair is a true mirror image
     public bool Follow { get; init; }            // the tilt is mirrored too, following the car
+    public float Bright { get; init; }           // picture adjustments, -1..1
+    public float Contrast { get; init; }
+    public float Saturation { get; init; }
+    public float Sharp { get; init; }            // 0..1
+
+    public Look Look => new(Bend, Bright, Contrast, Saturation, Sharp);
 
     public Stamp ToStamp()
     {
@@ -74,7 +86,7 @@ public sealed record Decal
             up = Vector3.Transform(up, turn);
             right = Vector3.Transform(right, turn);
         }
-        return new Stamp(Center, Normal, right, up, Shape, Width / 2, Height / 2);
+        return new Stamp(Center, Normal, right, up, Shape, Width / 2, Height / 2) { Deep = Camera };
     }
 }
 
@@ -113,7 +125,7 @@ public sealed class ObjectMask
     {
         var s = decal.ToStamp();
         var radius = segment.Stamp.HalfWidth;
-        return segment.DistanceTo(s.Center, out var offset) <= s.Reach + radius
+        return segment.DistanceTo(s.Center, out var offset) <= s.Bound + radius
             && MathF.Abs(Vector3.Dot(offset, s.Normal)) <= s.Depth + radius
             && Vector3.Dot(segment.Stamp.Normal, s.Normal) > 0;
     }
@@ -270,9 +282,12 @@ public sealed class PaintDocument
         if (Rebake(active)) area = new Int32Rect(0, 0, Width, Height);
         if (area.Width * area.Height > 20000) Parallel.For(area.Y, area.Y + area.Height, y => Row(y, area, active));
         else for (var y = area.Y; y < area.Y + area.Height; y++) Row(y, area, active);
+        var done = new List<int>();
         for (var y = area.Y / Tile; y <= (area.Y + area.Height - 1) / Tile; y++)
         for (var x = area.X / Tile; x <= (area.X + area.Width - 1) / Tile; x++)
-            _pending.Add(y * Columns + x);
+            done.Add(y * Columns + x);
+        _pending.UnionWith(done);
+        Pad(done, active);
     }
 
     public void Compose(IReadOnlyCollection<int> tiles, IReadOnlyList<Layer> layers)
@@ -286,6 +301,7 @@ public sealed class PaintDocument
             for (var y = area.Y; y < area.Y + area.Height; y++) Row(y, area, active);
         });
         _pending.UnionWith(tiles);
+        Pad(tiles, active);
     }
 
     // True when the whole texture has to change between the tinted and the fixed-colour form.
@@ -322,6 +338,123 @@ public sealed class PaintDocument
         g = (source[at + 1] * top + g * under) / sum;
         r = (source[at + 2] * top + r * under) / sum;
         a = sum;
+    }
+
+    // Texels no surface uses, next to the used ones. Seen from far away the card blends them in, so
+    // they take the paint of their neighbour: otherwise small painted parts fade back to the old colour.
+    private const int Gutter = 32;
+    private Dictionary<int, List<(int To, int From)>>? _padByTarget, _padBySource;
+
+    public void SetCoverage(IEnumerable<(Vector2 A, Vector2 B, Vector2 C)> triangles)
+    {
+        int width = Width, height = Height;
+        var from = new int[width * height]; // 0 free, else 1 + the used texel it copies
+        var front = new List<int>();
+        foreach (var (uva, uvb, uvc) in triangles)
+        {
+            var size = new Vector2(width, height);
+            Vector2 a = uva * size, b = uvb * size, c = uvc * size;
+            var area = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
+            if (!(MathF.Abs(area) > 1e-6f)) continue;
+            int left = (int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X))) - 1, right = (int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X))) + 1;
+            int top = (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y))) - 1, bottom = (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y))) + 1;
+            if (right - left > width * 2 || bottom - top > height * 2) continue;
+            var ea = -Vector2.Distance(b, c) / MathF.Abs(area);
+            var eb = -Vector2.Distance(c, a) / MathF.Abs(area);
+            var ec = -Vector2.Distance(a, b) / MathF.Abs(area);
+            for (var y = top; y <= bottom; y++)
+            for (var x = left; x <= right; x++)
+            {
+                float px = x + 0.5f, py = y + 0.5f;
+                var wa = ((b.X - px) * (c.Y - py) - (c.X - px) * (b.Y - py)) / area;
+                var wb = ((c.X - px) * (a.Y - py) - (a.X - px) * (c.Y - py)) / area;
+                if (wa < ea || wb < eb || 1 - wa - wb < ec) continue;
+                var at = Wrap(y, height) * width + Wrap(x, width);
+                if (from[at] != 0) continue;
+                from[at] = at + 1;
+                front.Add(at);
+            }
+        }
+        var byTarget = new Dictionary<int, List<(int, int)>>();
+        var bySource = new Dictionary<int, List<(int, int)>>();
+        static void Note(Dictionary<int, List<(int, int)>> map, int tile, (int, int) pair)
+        {
+            if (!map.TryGetValue(tile, out var list)) map[tile] = list = new List<(int, int)>();
+            list.Add(pair);
+        }
+        int TileOf(int at) => at / width / Tile * Columns + at % width / Tile;
+        for (var ring = 0; ring < Gutter && front.Count > 0; ring++)
+        {
+            var next = new List<int>();
+            foreach (var at in front)
+            {
+                int x = at % width, y = at / width, source = from[at] - 1;
+                void Grow(int to)
+                {
+                    if (from[to] != 0) return;
+                    from[to] = source + 1;
+                    next.Add(to);
+                    Note(byTarget, TileOf(to), (to, source));
+                    Note(bySource, TileOf(source), (to, source));
+                }
+                if (x > 0) Grow(at - 1);
+                if (x < width - 1) Grow(at + 1);
+                if (y > 0) Grow(at - width);
+                if (y < height - 1) Grow(at + width);
+            }
+            front = next;
+        }
+        (_padByTarget, _padBySource) = (byTarget, bySource);
+    }
+
+    private void Pad(IEnumerable<int> tiles, Stack[] layers)
+    {
+        if (_padByTarget == null || _padBySource == null) return;
+        bool Painted(int at)
+        {
+            var k = at * 4 + 3;
+            foreach (var l in layers)
+                if ((l.Paint != null && l.Paint[k] > 0) || (l.Objects != null && l.Objects[k] > 0) || (l.Top != null && l.Top[k] > 0))
+                    return true;
+            return false;
+        }
+        foreach (var tile in tiles)
+        foreach (var map in new[] { _padByTarget, _padBySource })
+        {
+            if (!map.TryGetValue(tile, out var pairs)) continue;
+            foreach (var (to, source) in pairs)
+            {
+                if (Painted(source)) Buffer.BlockCopy(Composed, source * 4, Composed, to * 4, 4);
+                else Row(to / Width, new Int32Rect(to % Width, to / Width, 1, 1), layers);
+                _pending.Add(to / Width / Tile * Columns + to % Width / Tile);
+            }
+        }
+    }
+
+    /// <summary>A colour multiplied by what the texture shows at a texel, so shading and seams stay.</summary>
+    internal Color Tinting(int at, Color color, float white = 255)
+    {
+        var k = at * 4;
+        float b = Base.Data[k], g = Base.Data[k + 1], r = Base.Data[k + 2];
+        if (Tinted && Base.Data[k + 3] < 128)
+        {
+            // The game shades this texel itself.
+            (b, g, r) = (_tintB * 255, _tintG * 255, _tintR * 255);
+            if (white != 255) (b, g, r) = (255, 255, 255);
+        }
+        else if (white != 255) b = g = r = MathF.Min(255, (0.114f * b + 0.587f * g + 0.299f * r) * 255 / white);
+        return System.Windows.Media.Color.FromRgb((byte)(color.R * r / 255), (byte)(color.G * g / 255), (byte)(color.B * b / 255));
+    }
+
+    /// <summary>The brightness of the light areas of the texture, taken as its white.</summary>
+    internal float White()
+    {
+        var histogram = new int[256];
+        for (var i = 0; i < Base.Data.Length; i += 4)
+            histogram[(29 * Base.Data[i] + 150 * Base.Data[i + 1] + 77 * Base.Data[i + 2]) >> 8]++;
+        var level = 255;
+        for (var above = 0; level > 32 && (above += histogram[level]) <= Width * Height / 10; level--) { }
+        return Math.Min(254, level);
     }
 
     private void Row(int y, Int32Rect area, Stack[] layers)
@@ -650,6 +783,60 @@ public sealed class PaintSession
         if (dirty.Count > 0) doc.Compose(dirty, Layers);
     }
 
+    /// <summary>
+    /// Paints whole parts, like a paint bucket. Mode 0 replaces the colour, 1 tints keeping the shading,
+    /// 2 turns the texture into a blank template.
+    /// </summary>
+    public void Fill(PaintDocument doc, IReadOnlyList<GpuMesh> meshes, Color color, float opacity, int mode)
+    {
+        if (!Painting) return;
+        const int tile = PaintDocument.Tile;
+        int width = doc.Width, height = doc.Height;
+        var target = DataOf(ActiveLayer.Data, doc);
+        if (!_stroke.TryGetValue((doc, false), out var touched))
+            _stroke[(doc, false)] = touched = new Touched { Document = doc, Buffer = target };
+        var value = (byte)(opacity * 255 + 0.5f);
+        var white = mode == 2 ? doc.White() : 255;
+        var dirty = new HashSet<int>();
+        foreach (var gpu in meshes)
+        {
+            var mesh = gpu.Mesh;
+            for (var i = 0; i + 2 < mesh.Indices.Length; i += 3)
+            {
+                var size = new Vector2(width, height);
+                Vector2 a = mesh.Uvs[mesh.Indices[i]] * size, b = mesh.Uvs[mesh.Indices[i + 1]] * size, c = mesh.Uvs[mesh.Indices[i + 2]] * size;
+                var area = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
+                if (!(MathF.Abs(area) > 1e-6f)) continue;
+                int left = (int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X))) - 1, right = (int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X))) + 1;
+                int top = (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y))) - 1, bottom = (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y))) + 1;
+                if (right - left > width * 2 || bottom - top > height * 2) continue;
+                var ea = -Vector2.Distance(b, c) / MathF.Abs(area);
+                var eb = -Vector2.Distance(c, a) / MathF.Abs(area);
+                var ec = -Vector2.Distance(a, b) / MathF.Abs(area);
+                for (var y = top; y <= bottom; y++)
+                for (var x = left; x <= right; x++)
+                {
+                    float px = x + 0.5f, py = y + 0.5f;
+                    var wa = ((b.X - px) * (c.Y - py) - (c.X - px) * (b.Y - py)) / area;
+                    var wb = ((c.X - px) * (a.Y - py) - (a.X - px) * (c.Y - py)) / area;
+                    if (wa < ea || wb < eb || 1 - wa - wb < ec) continue;
+                    int tx = PaintDocument.Wrap(x, width), ty = PaintDocument.Wrap(y, height);
+                    var index = ty / tile * doc.Columns + tx / tile;
+                    if (!touched.Tiles.TryGetValue(index, out var store))
+                        touched.Tiles[index] = store = (Snapshot(target, doc, index), new byte[tile * tile]);
+                    var local = ty % tile * tile + tx % tile;
+                    if (value <= store.Mask[local]) continue;
+                    store.Mask[local] = value;
+                    var at = ty * width + tx;
+                    Over(target, at * 4, store.Before, local * 4,
+                        mode == 0 ? color : doc.Tinting(at, color, mode == 2 ? white : 255), value / 255f, false);
+                    dirty.Add(index);
+                }
+            }
+        }
+        if (dirty.Count > 0) doc.Compose(dirty, Layers);
+    }
+
     private static byte[] DataOf(Dictionary<string, byte[]> buffers, PaintDocument doc)
     {
         if (!buffers.TryGetValue(doc.TextureName, out var data))
@@ -946,7 +1133,7 @@ public sealed class PaintSession
         var doc = target.Document;
         var picture = target.Picture;
         var s = decal.ToStamp();
-        var reach = s.Reach;
+        var reach = s.Bound;
         var low = s.Center - new Vector3(reach);
         var high = s.Center + new Vector3(reach);
         var result = new Dictionary<int, RasterTile>();

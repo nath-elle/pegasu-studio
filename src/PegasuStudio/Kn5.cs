@@ -138,7 +138,10 @@ public sealed class Kn5Model
             mesh.Indices = new ushort[Count(r)];
             for (var i = 0; i < mesh.Indices.Length; i++) mesh.Indices[i] = r.ReadUInt16();
             mesh.MaterialId = r.ReadInt32();
-            r.ReadBytes(12); // layer, lod in, lod out
+            r.ReadInt32(); // layer
+            var lodIn = r.ReadSingle();
+            r.ReadSingle(); // lod out
+            var distantOnly = lodIn >= 1; // a simpler copy shown only from far away
 
             var renderable = true;
             if (type == 2)
@@ -146,7 +149,7 @@ public sealed class Kn5Model
                 r.ReadBytes(16); // bounding sphere
                 renderable = r.ReadBoolean();
             }
-            if (visible && meshVisible && renderable) Meshes.Add(mesh);
+            if (visible && meshVisible && renderable && !distantOnly) Meshes.Add(mesh);
         }
         else throw new InvalidDataException("Tipo de nó desconhecido no KN5.");
 

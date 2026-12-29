@@ -93,22 +93,33 @@ public partial class CarView
             Height = stamp.HalfHeight * 2,
             Parts = _isolate ? _chosen.Select(m => _renderer!.Meshes.IndexOf(m)).ToArray() : null,
             Front = Settings.Current.FrontOnly,
-            Bend = _tool == Tool.Image ? _bend : 0,
+            Bend = _tool == Tool.Image ? _look.Bend : 0,
+            Bright = _tool == Tool.Image ? _look.Bright : 0,
+            Contrast = _tool == Tool.Image ? _look.Contrast : 0,
+            Saturation = _tool == Tool.Image ? _look.Saturation : 0,
+            Sharp = _tool == Tool.Image ? _look.Sharp : 0,
             Text = _tool == Tool.Image && _asset != null ? _texts.GetValueOrDefault(_asset) : null,
             Camera = _fromCamera
         };
+        AddObjects(decal, name);
+        if (_cutOnPlace) SetTool(Tool.Cut);
+    }
+
+    // Puts a new object in place, and its mirrored copy when mirroring.
+    private void AddObjects(Decal decal, string name)
+    {
         if (decal.Text != null) decal = decal with { Name = TextName(decal.Text) };
         var placed = new List<Decal> { decal };
         // Something in the middle of the car would only land on top of itself.
         if (_mirror && (MathF.Abs(decal.Center.X) > decal.Width / 4 || MathF.Abs(decal.Normal.X) > 0.5f))
         {
-            placed[0] = decal = decal with { Pair = Guid.NewGuid().ToString("N"), Reversed = _mirrorReversed };
+            placed[0] = decal = decal with { Pair = Guid.NewGuid().ToString("N"), Reversed = _mirrorReversed || _tool == Tool.Brush };
             placed.Add(Mirrored(decal));
         }
         // Above paint that already covers this spot, the object needs a layer of its own.
         if (_shapeLayer || _session.CoversTopPaint(_session.ActiveLayer, decal))
         {
-            var layer = new Layer { Name = $"{name} {_session.Layers.Count}", Icon = _tool, Color = Argb(_color) };
+            var layer = new Layer { Name = $"{name} {_session.Layers.Count}", Icon = decal.Shape, Color = decal.Color };
             layer.Objects.AddRange(placed);
             _session.AddObjectLayer(layer, ToolName(_tool));
         }
@@ -119,17 +130,16 @@ public partial class CarView
         _preview.Active = false;
         FillLayers();
         FillAdjust();
-        if (_cutOnPlace) SetTool(Tool.Cut);
     }
 
     private IEnumerable<DecalTarget> Resolve(Decal decal)
     {
         if (_renderer == null) yield break;
         Picture? picture = null;
-        if (decal.Shape == Tool.Image && (picture = PictureOf(decal.Asset, decal.Bend)) == null) yield break;
+        if (decal.Shape == Tool.Image && (picture = PictureOf(decal.Asset, decal.Look)) == null) yield break;
         var stamp = decal.ToStamp();
-        var low = stamp.Center - new Vector3(stamp.Reach);
-        var high = stamp.Center + new Vector3(stamp.Reach);
+        var low = stamp.Center - new Vector3(stamp.Bound);
+        var high = stamp.Center + new Vector3(stamp.Bound);
         var meshes = decal.Parts != null
             ? decal.Parts.Where(i => i >= 0 && i < _renderer.Meshes.Count).Select(i => _renderer.Meshes[i])
             : _renderer.Meshes.Where(Paintable);
@@ -456,8 +466,8 @@ public partial class CarView
             return panel;
         }
 
-        Buttons(_objectExtras, Ui.Button(L.T("Desselecionar (Esc)", "Deselect (Esc)"), Deselect),
-            Ui.Button(L.T("Aplicar manualmente", "Apply by hand"), () => SetTool(Tool.Cut), false,
+        Buttons(_objectExtras,
+            Ui.Button(L.T("Selecionar área a ser aplicada", "Select the area to apply"), () => SetTool(Tool.Cut), false,
                 L.T("Escolha com pincel ou área o que fica da estampa (C)", "Choose with a brush or a rectangle what stays (C)")));
         _objectExtras.Children.Add(Fresh(_pairRow));
         _objectExtras.Children.Add(Fresh(_editText));
@@ -482,7 +492,7 @@ public partial class CarView
         _paintExtras.Children.Add(Ui.Label(L.T("Opacidade da camada", "Layer opacity")));
         _paintOpacity = Ui.Slider(0, 1, 1, v => { if (_paintLayer != null) _layerOpacity.Value = v; });
         _paintExtras.Children.Add(_paintOpacity);
-        Buttons(_paintExtras, Ui.Button(L.T("Desselecionar (Esc)", "Deselect (Esc)"), Deselect),
+        Buttons(_paintExtras,
             Ui.Button(L.T("Ocultar camada", "Hide layer"), () =>
             {
                 if (_paintLayer is not { } layer) return;
