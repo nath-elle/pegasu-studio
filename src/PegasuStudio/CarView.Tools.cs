@@ -148,6 +148,9 @@ public partial class CarView
             Ui.Inform(L.T("Não achei a textura da lataria deste carro.", "Could not find the paint texture of this car."));
             return;
         }
+        // Asked before anything is created: the new skin takes the place of what is on screen.
+        if (HasUnsavedWork && !Ui.Unattended && MessageBox.Show(L.T("Descartar a pintura que não foi salva?", "Discard the unsaved painting?"),
+                "PEGASU Studio", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         var skins = Path.Combine(_folder, "skins");
         var name = "pegasu_template";
         for (var i = 2; Directory.Exists(Path.Combine(skins, name)); i++) name = $"pegasu_template_{i}";
@@ -177,6 +180,7 @@ public partial class CarView
         }
         finally { Mouse.OverrideCursor = null; }
         _car.Skins.Add(name);
+        _session.Unsaved = false; // already answered above
         ChangeSkin(name);
         _folderName.Text = name; // saving keeps working on this new skin
         Ui.Inform(L.T($"Skin nova em branco criada na pasta “{name}”.", $"New blank skin created in the folder “{name}”."));
