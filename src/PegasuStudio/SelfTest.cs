@@ -647,7 +647,6 @@ public partial class CarView
         MirrorTest(centre, Check);
         await TextTest(Check);
         await NewTest(centre, Check);
-        ToolsTest(centre, Check);
         var layers = _session.Layers.Count;
 
         _folderName.Text = "pegasu_selftest";
@@ -691,6 +690,7 @@ public partial class CarView
         Check(_session.Documents.Values.All(d => d.Width == 4096) && same >= 8, $"resolution raised keeping the painting ({same}/9)");
         SetResolution(2048);
         Check(_session.Documents.Values.All(d => d.Width == 2048), "resolution lowered");
+        ToolsTest(centre, Check);
         ResetLayout();
         ApplyLanguage();
         await Wait();
