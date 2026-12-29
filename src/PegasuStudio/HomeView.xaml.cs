@@ -15,6 +15,7 @@ public partial class HomeView : UserControl
     private bool _refreshing;
 
     public event Action<CarInfo, string?>? OpenRequested;
+    public event Action<CarInfo, string?>? TemplateRequested;
     public event Action? FolderChangeRequested;
 
     public HomeView()
@@ -31,6 +32,7 @@ public partial class HomeView : UserControl
         PublishButton.Content = L.T("Publicar skins · WIP", "Publish skins · WIP");
         WheelsButton.Content = L.T("Rodas · WIP", "Wheels · WIP");
         OpenButton.Content = L.T("Abrir em nova aba", "Open in new tab");
+        TemplateButton.Content = L.T("Gerar template de skin", "Generate skin template");
         SearchHint.Text = L.T("Buscar carro ou marca…", "Search car or brand…");
         FillFilters();
         Refresh();
@@ -111,7 +113,7 @@ public partial class HomeView : UserControl
         FavoriteButton.Content = car?.Favorite == true
             ? L.T("★ Remover dos favoritos", "★ Remove from favorites")
             : L.T("☆ Favoritar", "☆ Add to favorites");
-        FavoriteButton.IsEnabled = OpenButton.IsEnabled = car != null;
+        FavoriteButton.IsEnabled = OpenButton.IsEnabled = TemplateButton.IsEnabled = car != null;
         // A copy: the editor adds to car.Skins when it saves, and a list must not change under the screen.
         var chosen = SkinList.SelectedItem as string;
         var skins = car?.Skins.ToList();
@@ -151,6 +153,11 @@ public partial class HomeView : UserControl
     private void OpenClicked(object sender, RoutedEventArgs e)
     {
         if (Cars.SelectedItem is CarInfo car) OpenRequested?.Invoke(car, SkinList.SelectedItem as string);
+    }
+
+    private void TemplateClicked(object sender, RoutedEventArgs e)
+    {
+        if (Cars.SelectedItem is CarInfo car) TemplateRequested?.Invoke(car, SkinList.SelectedItem as string);
     }
 
     private void ChangeFolder(object sender, RoutedEventArgs e) => FolderChangeRequested?.Invoke();

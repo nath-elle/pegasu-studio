@@ -65,14 +65,17 @@ public partial class MainWindow : Window
     private void NewHome()
     {
         var home = new HomeView();
-        home.OpenRequested += (car, skin) =>
-        {
-            var view = new CarView(car, skin);
-            view.TitleChanged += _ => DrawTabs();
-            Add(view);
-        };
+        home.OpenRequested += (car, skin) => OpenCar(car, skin, false);
+        home.TemplateRequested += (car, skin) => OpenCar(car, skin, true);
         home.FolderChangeRequested += AskFolder;
         Add(home);
+    }
+
+    private void OpenCar(CarInfo car, string? skin, bool template)
+    {
+        var view = new CarView(car, skin) { StartWithTemplate = template };
+        view.TitleChanged += _ => DrawTabs();
+        Add(view);
     }
 
     private void Add(UserControl tab)

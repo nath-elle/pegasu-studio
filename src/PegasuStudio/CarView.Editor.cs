@@ -207,7 +207,7 @@ public partial class CarView
         {
             (L.T("Salvar como skin   Ctrl+S", "Save as skin   Ctrl+S"), false, SaveSkin),
             (L.T("Salvar projeto…", "Save project…"), false, SaveProject),
-            (L.T("Começar de uma pintura em branco", "Start from a blank paint"), false, BlankPaint),
+            (L.T("Gerar template de skin", "Generate skin template"), false, BlankPaint),
             (L.T("Abrir projeto…", "Open project…"), false, OpenProject)
         }.Concat(RecoveryItems())));
         menus.Children.Add(Ui.Menu(L.T("Editar", "Edit"), () => new (string, bool, Action)[]

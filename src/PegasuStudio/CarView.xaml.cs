@@ -29,6 +29,9 @@ public partial class CarView : UserControl
     private TimeSpan _lastFrame, _fpsSince;
     private readonly System.Diagnostics.Stopwatch _clock = new();
 
+    // Asked for on the home screen: paint the body white as soon as the model is in.
+    public bool StartWithTemplate { get; init; }
+
     public event Action<string>? TitleChanged;
     public string TabTitle => _skin != null ? $"{_car.Name} · {_skin}" : _car.Name;
 
@@ -66,6 +69,7 @@ public partial class CarView : UserControl
             Busy.Text = "";
             FillParts();
             OfferRecovery();
+            if (StartWithTemplate && !_session.Unsaved) BlankPaint(); // never over recovered work
         }
         catch (Exception ex)
         {

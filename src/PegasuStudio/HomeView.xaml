@@ -16,6 +16,7 @@
         <TextBlock x:Name="CarTitle" DockPanel.Dock="Top" Foreground="#EAF4FF" FontSize="16" TextWrapping="Wrap"/>
         <Button x:Name="FavoriteButton" DockPanel.Dock="Top" Margin="0,10" Click="ToggleFavorite"/>
         <Button x:Name="OpenButton" DockPanel.Dock="Bottom" Margin="0,10,0,0" Background="#2F6FAE" Click="OpenClicked"/>
+        <Button x:Name="TemplateButton" DockPanel.Dock="Bottom" Margin="0,8,0,0" Click="TemplateClicked"/>
         <Image x:Name="Preview" DockPanel.Dock="Bottom" Height="155" Margin="0,8,0,0"/>
         <ListBox x:Name="SkinList" SelectionChanged="SkinSelected" MouseDoubleClick="OpenClicked"/>
       </DockPanel>

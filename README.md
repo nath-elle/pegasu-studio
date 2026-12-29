@@ -85,6 +85,11 @@ Bibliotecas: Vortice.Windows (MIT).
 - Pinturas pequenas (pinças) não voltam à cor antiga de longe; alinhamento à câmera sem cortes
 - Botões renomeados e reorganizados
 
+## Versão 0.6.6
+
+- Botão **Gerar template de skin** na tela inicial: abre o carro já com a carroceria branca.
+- A opção "Começar de uma pintura em branco" do menu Arquivo passou a se chamar **Gerar template de skin**.
+
 ## Baixar o programa
 Aba **Actions** → execução mais recente com ✓ → **Artifacts** → `PEGASU-Studio-win64`.
 
