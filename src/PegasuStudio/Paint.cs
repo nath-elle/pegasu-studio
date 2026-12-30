@@ -84,6 +84,9 @@ public sealed record Decal
     public float Sharp { get; init; }            // 0..1
     public float Line { get; init; }             // shapes drawn as an outline: width as a share of the smaller side
 
+    public Effects? Fx { get; init; }             // outline and shadow around the object
+    public float[]? Curve { get; init; }          // points of a line, on the object, to bend it again
+
     public Look Look => new(Bend, Bright, Contrast, Saturation, Sharp);
 
     public Stamp ToStamp()
@@ -1201,7 +1204,9 @@ public sealed class PaintSession
         var doc = target.Document;
         var picture = target.Picture;
         var s = decal.ToStamp();
-        var reach = s.Bound;
+        var fx = decal.Fx is { Any: true } wanted ? wanted : null;
+        var field = fx != null && picture != null ? DistanceField.For(picture, decal.Width, decal.Height, fx.Margin) : null;
+        var reach = s.Bound + (fx?.Margin ?? 0);
         var low = s.Center - new Vector3(reach);
         var high = s.Center + new Vector3(reach);
         var result = new Dictionary<int, RasterTile>();
@@ -1266,11 +1271,12 @@ public sealed class PaintSession
                             if (MathF.Abs(Vector3.Dot(d, s.Normal)) > s.Depth) continue;
                             float lx = Vector3.Dot(d, s.Right), ly = Vector3.Dot(d, s.Up);
                             var cover = MathF.Min(0.5f - s.Distance(lx, ly) / texel, 1);
-                            if (cover <= 0 || shield?.Hidden(s.Center + d) == true) continue;
+                            if ((cover <= 0 && fx == null) || shield?.Hidden(s.Center + d) == true) continue;
+                            cover = MathF.Max(cover, 0);
 
                             var alpha = cover * decal.Opacity;
                             var paint = colour;
-                            if (picture != null)
+                            if (picture != null && cover > 0)
                             {
                                 var u = lx / (2 * s.HalfWidth) + 0.5f;
                                 picture.Sample(decal.Flip ? 1 - u : u, 0.5f - ly / (2 * s.HalfHeight), du, dv,
@@ -1279,6 +1285,7 @@ public sealed class PaintSession
                                 if (decal.Tint == 1) paint *= colour / 255f;
                                 alpha *= sa / 255f;
                             }
+                            if (fx != null) fx.Surround(s, field, decal.Flip, decal.Opacity, lx, ly, texel, ref paint, ref alpha);
                             var value = (byte)(alpha * 255 + 0.5f);
                             if (value == 0) continue;
 

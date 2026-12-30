@@ -46,6 +46,7 @@ public partial class CarView
         Commits(_angleBox, v => SetAngle((float)(v * Math.PI / 180)));
         Commits(_opacityBox, v => SetOpacity(v / 100));
         Commits(_stepBox, v => _step = Math.Clamp(v, 0.1, 500));
+        SetupEffects();
         void Rename()
         {
             var name = _objectName.Text.Trim();
@@ -100,6 +101,7 @@ public partial class CarView
             Sharp = _tool == Tool.Image ? _look.Sharp : 0,
             Text = _tool == Tool.Image && _asset != null ? _texts.GetValueOrDefault(_asset) : null,
             Camera = _fromCamera,
+            Fx = PendingFx,
             Line = _tool != Tool.Image && _outline ? _outlineWidth : 0
         };
         AddObjects(decal, name);
@@ -114,7 +116,7 @@ public partial class CarView
         // Something in the middle of the car would only land on top of itself.
         if (_mirror && (MathF.Abs(decal.Center.X) > decal.Width / 4 || MathF.Abs(decal.Normal.X) > 0.5f))
         {
-            placed[0] = decal = decal with { Pair = Guid.NewGuid().ToString("N"), Reversed = _mirrorReversed || _tool == Tool.Brush };
+            placed[0] = decal = decal with { Pair = Guid.NewGuid().ToString("N"), Reversed = _mirrorReversed || _tool is Tool.Brush or Tool.Line };
             placed.Add(Mirrored(decal));
         }
         // Above paint that already covers this spot, the object needs a layer of its own.
@@ -139,8 +141,9 @@ public partial class CarView
         Picture? picture = null;
         if (decal.Shape == Tool.Image && (picture = PictureOf(decal.Asset, decal.Look)) == null) yield break;
         var stamp = decal.ToStamp();
-        var low = stamp.Center - new Vector3(stamp.Bound);
-        var high = stamp.Center + new Vector3(stamp.Bound);
+        var reach = stamp.Bound + (decal.Fx?.Margin ?? 0);
+        var low = stamp.Center - new Vector3(reach);
+        var high = stamp.Center + new Vector3(reach);
         var meshes = decal.Parts != null
             ? decal.Parts.Where(i => i >= 0 && i < _renderer.Meshes.Count).Select(i => _renderer.Meshes[i])
             : _renderer.Meshes.Where(Paintable);
@@ -473,6 +476,7 @@ public partial class CarView
                 L.T("Escolha com pincel ou área o que fica da estampa (C)", "Choose with a brush or a rectangle what stays (C)")));
         _objectExtras.Children.Add(Fresh(_pairRow));
         _objectExtras.Children.Add(Fresh(_editText));
+        _objectExtras.Children.Add(Fresh(_editCurve));
         _objectExtras.Children.Add(Ui.Label(L.T("Outro lado do carro", "Other side of the car")));
         Buttons(_objectExtras,
             Ui.Button(L.T("Copiar", "Copy"), () => CopyAcross(false), false, L.T("Texto e logo continuam legíveis", "Text and logos stay readable")),
@@ -489,6 +493,7 @@ public partial class CarView
             Ui.Button(L.T("Mostrar/ocultar", "Show/hide"), () => Edit(d => d with { Visible = !d.Visible }, true)),
             Ui.Button(L.T("Duplicar", "Duplicate"), DuplicateSelected, false, "Ctrl+D"),
             Ui.Button(L.T("Apagar", "Delete"), DeleteSelected, false, "Delete"));
+        _adjustBody.Children.Add(Fresh(_fxBody));
         _adjustBody.Children.Add(_objectExtras);
 
         _paintExtras.Children.Add(Ui.Label(L.T("Opacidade da camada", "Layer opacity")));
@@ -516,6 +521,7 @@ public partial class CarView
     private void FillAdjust()
     {
         FillStamp();
+        FillEffects();
         static void Show(TextBox box, string text) => box.Tag = box.Text = text;
         static string N(double v) => v.ToString("0.#", CultureInfo.CurrentCulture);
 

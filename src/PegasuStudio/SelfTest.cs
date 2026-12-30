@@ -508,7 +508,7 @@ public partial class CarView
         Change(s => s.GoTo(start));
     }
 
-    private void ToolsTest(Point centre, Action<bool, string> check)
+    private async Task ToolsTest(Point centre, Action<bool, string> check)
     {
         StartSession(new PaintSession()); // without the stickers of the earlier checks
         var hit = Raycast(centre, IsTarget)!.Value;
@@ -570,8 +570,67 @@ public partial class CarView
         DrawGizmo();
         ApplyLine();
         check(_session.Position == 1 && Here().Equals(purple), $"straight line painted ({Here()})");
+        check(SelectedDecal is { Curve: not null }, "line is an object that keeps its points");
+        var ends = (_anchorA, _anchorB);
+        EditCurve();
+        check(_lineDraft && _session.Layers.Sum(l => l.Objects.Count) == 0
+            && System.Numerics.Vector3.Distance(ends.Item1, _anchorA) < 0.03f && System.Numerics.Vector3.Distance(ends.Item2, _anchorB) < 0.03f,
+            "line can be bent again from the same points");
+        CancelLine();
+        check(_session.Layers.Sum(l => l.Objects.Count) == 1, "cancel puts the line back");
         Undo();
         check(!Here().Equals(purple), "line undone in one step");
+
+        // A tilted picture looks the same from both sides of the car.
+        var tilted = new Decal
+        {
+            Shape = Tool.Image, Center = new System.Numerics.Vector3(1, 0.6f, 0), Normal = System.Numerics.Vector3.UnitX,
+            Up = new System.Numerics.Vector3(0, 0.866f, 0.5f), Width = 0.3f, Height = 0.1f
+        };
+        var other = Mirrored(tilted);
+        (float, float) Seen(Decal d) => (d.Up.Y, System.Numerics.Vector3.Dot(d.Up,
+            System.Numerics.Vector3.Cross(System.Numerics.Vector3.UnitY, d.Normal)));
+        var (mine, theirs) = (Seen(tilted), Seen(other));
+        check(other.Center.X == -1 && MathF.Abs(mine.Item1 - theirs.Item1) < 0.001f && MathF.Abs(mine.Item2 - theirs.Item2) < 0.001f,
+            $"mirrored copy keeps the tilt ({mine} {theirs})");
+
+        // Outline and shadow around an object.
+        int Count(Color color)
+        {
+            var document = _session.Documents[hit.Mesh.Diffuse!];
+            return Enumerable.Range(0, document.Width * document.Height).Count(i =>
+                document.Composed[i * 4] == color.B && document.Composed[i * 4 + 1] == color.G && document.Composed[i * 4 + 2] == color.R);
+        }
+        var red = Color.FromRgb(255, 0, 0);
+        var blue = Color.FromRgb(0, 0, 255);
+        SetTool(Tool.Square);
+        SetSize(0.2);
+        _fx = new Effects { Edge = 0.03f, EdgeColor = 0xFFFF0000 };
+        PaintDown(centre);
+        check(Count(red) > 50 && Count(purple) > 50, $"outline around a shape ({Count(red)})");
+        SetTool(Tool.Transform);
+        Edit(d => d with { Fx = d.Fx! with { Shadow = 1, ShadowColor = 0xFF0000FF, Distance = 0.08f, Blur = 0 } }, true);
+        check(Count(blue) > 50, $"shadow beside a shape ({Count(blue)})");
+        Undo();
+        Undo();
+        check(Count(red) == 0, "effects undone");
+        var dot = Enumerable.Repeat((byte)255, 8 * 8 * 4).ToArray();
+        var field = DistanceField.For(new Picture("dot", dot, new Pixels(8, 8, dot)), 0.2f, 0.2f, 0.05f);
+        check(field.At(0, 0) < -0.08f && MathF.Abs(field.At(0.13f, 0) - 0.03f) < 0.006f, $"distance to a picture ({field.At(0.13f, 0):0.000})");
+
+        // A written text keeps exactly the colour chosen.
+        _fx = new Effects();
+        _textTab = true;
+        DrawAssetsPanel();
+        _words.Text = "888";
+        _style = new TextStyle { Words = "888", Color = 0xFFFFFF00, Bold = true };
+        await UseText();
+        SetSize(0.3);
+        PaintDown(centre);
+        check(Count(Color.FromRgb(255, 255, 0)) > 100, $"text colour is exact ({Count(Color.FromRgb(255, 255, 0))})");
+        Undo();
+        _textTab = false;
+        DrawAssetsPanel();
 
         SetTool(Tool.Square);
         SetSize(0.1);
@@ -596,7 +655,11 @@ public partial class CarView
         var made = Path.Combine(_folder, "skins", _skin!);
         var sheet = Path.Combine(made, Path.GetFileName(BodyTexture()[0]));
         var blank = File.Exists(sheet) ? Pixels.Decode(File.ReadAllBytes(sheet)) : null;
-        check(_skin != skinBefore && blank != null && blank.Data.All(b => b == 255), $"template is a new white skin ({_skin})");
+        var texels = blank == null ? 0 : blank.Width * blank.Height;
+        var white = blank == null ? 0 : Enumerable.Range(0, texels).Count(i => blank.Data[i * 4] == 255 && blank.Data[i * 4 + 1] == 255);
+        var black = blank == null ? 0 : Enumerable.Range(0, texels).Count(i => blank.Data[i * 4] == 0 && blank.Data[i * 4 + 3] == 255);
+        check(_skin != skinBefore && white > texels / 2 && black > texels / 100 && white + black == texels,
+            $"template is a new skin, white only on the UV map ({white}/{black}/{texels})");
 
         SetTool(Tool.Guide);
         PaintDown(centre);
@@ -736,7 +799,7 @@ public partial class CarView
         Check(_session.Documents.Values.All(d => d.Width == 4096) && same >= 8, $"resolution raised keeping the painting ({same}/9)");
         SetResolution(2048);
         Check(_session.Documents.Values.All(d => d.Width == 2048), "resolution lowered");
-        ToolsTest(centre, Check);
+        await ToolsTest(centre, Check);
         ResetLayout();
         ApplyLanguage();
         await Wait();

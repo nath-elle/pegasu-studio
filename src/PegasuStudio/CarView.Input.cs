@@ -41,7 +41,13 @@ public partial class CarView
             return new Vector3(v.X, v.Y, v.Z) / v.W;
         }
         var origin = Unproject(0);
-        var direction = Vector3.Normalize(Unproject(1) - origin);
+        return Cast(origin, Vector3.Normalize(Unproject(1) - origin), filter);
+    }
+
+    // First surface met going from a point in a direction.
+    private Hit? Cast(Vector3 origin, Vector3 direction, Func<GpuMesh, bool> filter)
+    {
+        if (_renderer == null) return null;
         var reciprocal = Vector3.One / direction;
 
         var best = float.MaxValue;
@@ -201,7 +207,7 @@ public partial class CarView
     {
         if (segments.Count == 0) return;
         if (IsMaskTool(_tool)) { ApplyMask(segments); return; }
-        if (_tool == Tool.Brush && _editableStroke) _strokePath.AddRange(segments);
+        if ((_tool == Tool.Brush && _editableStroke) || _tool == Tool.Line) _strokePath.AddRange(segments);
         if (_mirror) segments = segments.Concat(segments.Select(s => Across(s))).ToList();
         _session.FrontOnly = Settings.Current.FrontOnly;
         var layer = _session.ActiveLayer;

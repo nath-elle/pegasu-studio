@@ -233,6 +233,8 @@ public partial class CarView
             (L.T("Câmera livre em 1ª pessoa   V", "First-person free camera   V"), _firstPerson, ToggleCamera),
             (L.T("Recentrar o carro   R", "Recentre the car   R"), false, () => { _fov = 35; Recentre(); }),
             (L.T("Modelo sem textura", "Bare model"), _bare, () => { _bare = !_bare; _redraw = true; }),
+            (L.T("Cores reais (sem sombra)", "True colours (no shading)"), _renderer?.TrueColours == true,
+                () => { if (_renderer != null) _renderer.TrueColours = !_renderer.TrueColours; _redraw = true; }),
             (L.T("Contador de FPS", "FPS counter"), _showFps, () => _showFps = !_showFps)
         }));
         menus.Children.Add(Ui.Menu(L.T("Janela", "Window"), () => PanelIds
@@ -368,7 +370,7 @@ public partial class CarView
         if (_tool == Tool.Bucket)
             Options.Children.Add(Ui.Group(L.T("Opacidade", "Opacity"), Ui.Slider(0.02, 1, _opacity, v => _opacity = v, 80)));
         if (_tool == Tool.Brush)
-            Options.Children.Add(Ui.Group("", Ui.Button(L.T("Traço editável", "Editable stroke"), () => { _editableStroke = !_editableStroke; DrawOptions(); },
+            Options.Children.Add(Ui.Group("", Ui.Button(L.T("Traço editável", "Editable stroke"), () => { _editableStroke = !_editableStroke; DrawOptions(); FillAdjust(); },
                 _editableStroke, L.T("Cada traço vira um objeto: depois dá para mover, girar, redimensionar e recolorir",
                     "Each stroke becomes an object: move, turn, resize and recolour it later"))));
         if (_tool is not (Tool.Navigate or Tool.Picker or Tool.Transform or Tool.Bucket) && !IsStamp(_tool) && !(_tool == Tool.Cut && _cutBox))
@@ -901,7 +903,7 @@ public partial class CarView
         _draft = null;
         _settle.Stop();
         _selectedLayer = null;
-        _lineDraft = false;
+        _lineDraft = _editingLine = false;
         _session = session;
         _session.Resolve = Resolve;
         _session.Occluders = () => _renderer?.Meshes ?? (IReadOnlyList<GpuMesh>)Array.Empty<GpuMesh>();

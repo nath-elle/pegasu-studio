@@ -70,7 +70,8 @@ public partial class CarView
         if (IsStamp(_tool) && _preview.Active && _preview.Stamp.Deep) Frame2D(_preview.Stamp);
         if (_tool != Tool.Transform || SelectedDecal is not { } decal || Vector3.Dot(decal.Normal, Eye - decal.Center) <= 0) return;
         var s = decal.ToStamp();
-        Point? Corner(float x, float y) => ToScreen(s.Center + s.Right * (s.HalfWidth * x) + s.Up * (s.HalfHeight * y));
+        Func<GpuMesh, bool> onto = m => decal.Parts == null ? Paintable(m) : decal.Parts.Contains(_renderer!.Meshes.IndexOf(m));
+        Point? Corner(float x, float y) => ToScreen(OnPaint(s, x, y, onto));
         if (ToScreen(s.Center) is not { } middle) return;
 
         if (_dragging && _handle is Handle.None)
@@ -90,7 +91,7 @@ public partial class CarView
         }
 
         if (Corner(-1, -1) is not { } bl || Corner(1, -1) is not { } br || Corner(1, 1) is not { } tr || Corner(-1, 1) is not { } tl) return;
-        Frame2D(s);
+        Frame2D(s, onto);
 
         void Dot(Point at, Handle kind, int x, int y, bool round)
         {
@@ -136,17 +137,34 @@ public partial class CarView
     }
 
     // Straight edges over a dark shadow, so they read on any paint.
-    private void Frame2D(Stamp s)
+    private void Frame2D(Stamp s, Func<GpuMesh, bool>? onto = null)
     {
-        Point? Corner(float x, float y) => ToScreen(s.Center + s.Right * (s.HalfWidth * x) + s.Up * (s.HalfHeight * y));
-        if (Corner(-1, -1) is not { } bl || Corner(1, -1) is not { } br || Corner(1, 1) is not { } tr || Corner(-1, 1) is not { } tl) return;
-        foreach (var (colour, thickness) in new[] { ("#80000000", 3.0), ("#FFFFFF", 1.0) })
+        onto ??= Paintable;
+        var outline = new PointCollection();
+        var corners = new[] { (-1f, -1f), (1f, -1f), (1f, 1f), (-1f, 1f) };
+        // A projected object is followed along the bodywork; a flat one only needs its corners.
+        var steps = s.Deep ? 8 : 1;
+        for (var side = 0; side < 4; side++)
+        for (var i = 0; i < steps; i++)
         {
-            Line(bl, br, colour, thickness);
-            Line(br, tr, colour, thickness);
-            Line(tr, tl, colour, thickness);
-            Line(tl, bl, colour, thickness);
+            var (ax, ay) = corners[side];
+            var (bx, by) = corners[(side + 1) % 4];
+            var t = (float)i / steps;
+            if (ToScreen(OnPaint(s, ax + (bx - ax) * t, ay + (by - ay) * t, onto)) is not { } point) return;
+            outline.Add(point);
         }
+        foreach (var (colour, thickness) in new[] { ("#80000000", 3.0), ("#FFFFFF", 1.0) })
+            Gizmo.Children.Add(new Polygon { Points = outline, Stroke = Ui.Brush(colour), StrokeThickness = thickness });
+    }
+
+    // Where a point of a projected object (-1..1 across and up) really lands on the car.
+    private Vector3 OnPaint(in Stamp s, float x, float y, Func<GpuMesh, bool> onto)
+    {
+        var flat = s.Center + s.Right * (s.HalfWidth * x) + s.Up * (s.HalfHeight * y);
+        if (!s.Deep) return flat;
+        var from = flat + s.Normal * (s.Depth + 0.01f);
+        return Cast(from, -s.Normal, onto) is { } hit && MathF.Abs(Vector3.Dot(hit.Point - s.Center, s.Normal)) <= s.Depth
+            ? hit.Point : flat;
     }
 
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Picture, BitmapSource> _onScreen = new();
@@ -176,7 +194,7 @@ public partial class CarView
     {
         if (!Settings.Current.ShowBeyond) return;
         if (_tool == Tool.Transform && SelectedDecal is { Shape: Tool.Image, Visible: true } d
-            && Vector3.Dot(d.Normal, Eye - d.Center) > 0 && PictureOf(d.Asset, d.Look, 1024) is { } selected)
+            && Vector3.Dot(d.Normal, Vector3.Normalize(Eye - d.Center)) > (d.Camera ? 0.97f : 0) && PictureOf(d.Asset, d.Look, 1024) is { } selected)
             Overlay(d.ToStamp(), selected, d.Flip, 0.35);
         else if (_tool == Tool.Image && _preview.Active && _picture != null)
             Overlay(_preview.Stamp, _picture, _preview.Flip, 0.35);

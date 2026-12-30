@@ -60,6 +60,7 @@ cbuffer C : register(b0)
     float4 Up;      // w: half height
     float4 Color;
     float4 Tint;    // rgb and mode
+    float4 View;    // x: show colours without the lighting
 };
 Texture2D Diffuse : register(t0);
 Texture2D Detail : register(t1);
@@ -100,6 +101,7 @@ float4 PS(V i) : SV_Target
     float3 n = normalize(i.n);
     if (dot(n, Eye.xyz - i.w) < 0) n = -n;
     float light = 0.44 + 0.63 * saturate(dot(n, normalize(float3(1, 2, 1)))) + 0.31 * saturate(dot(n, normalize(float3(-1, 0.5, -1))));
+    light = lerp(light, 1, View.x);
     c.rgb *= light;
     c.rgb += float3(0.05, 0.22, 0.45) * Extra.y;
     float3 d = i.w - Center.xyz;
@@ -138,7 +140,7 @@ float4 PS(V i) : SV_Target
     private struct Constants
     {
         public Matrix4x4 ViewProj;
-        public Vector4 Eye, Flags, Extra, Center, Normal, Right, Up, Color, Tint;
+        public Vector4 Eye, Flags, Extra, Center, Normal, Right, Up, Color, Tint, View;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -172,6 +174,7 @@ float4 PS(V i) : SV_Target
     private int _width, _height;
 
     public readonly D3DImage Image = new();
+    public bool TrueColours;
     public readonly List<GpuMesh> Meshes = new();
     private readonly Dictionary<string, ID3D11ShaderResourceView?> _textures = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (ID3D11Texture2D Texture, ID3D11ShaderResourceView View)> _painted = new(StringComparer.OrdinalIgnoreCase);
@@ -571,7 +574,8 @@ float4 PS(V i) : SV_Target
             Right = new Vector4(s.Right, s.HalfWidth),
             Up = new Vector4(s.Up, s.HalfHeight),
             Color = s.Shape == Tool.Image ? new Vector4(preview.Flip ? 1 : 0, 0, 0, preview.Opacity) : new Vector4(preview.Color, 1),
-            Tint = new Vector4(preview.Color, preview.Tint)
+            Tint = new Vector4(preview.Color, preview.Tint),
+            View = new Vector4(TrueColours ? 1 : 0, 0, 0, 0)
         };
         ID3D11ShaderResourceView? sticker = null;
         if (show && preview.Picture is { } picture && !_pictures.TryGetValue(picture, out sticker))

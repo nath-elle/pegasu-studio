@@ -44,13 +44,15 @@ public partial class CarView
             var level = MathF.Abs(normal.Y) < 0.95f ? Vector3.UnitY : Vector3.UnitZ;
             level = Vector3.Normalize(level - normal * Vector3.Dot(level, normal));
             var side = Vector3.Cross(level, normal);
-            up = Across(level * Vector3.Dot(decal.Up, level) + side * Vector3.Dot(decal.Up, side));
+            // Seen from the other side the sideways direction is reversed, so its part changes sign before mirroring.
+            up = Across(level * Vector3.Dot(decal.Up, level) - side * Vector3.Dot(decal.Up, side));
         }
         return decal with
         {
             Center = Across(decal.Center), Normal = Across(decal.Normal), Up = up,
             Angle = !image || decal.Reversed || decal.Follow ? -decal.Angle : decal.Angle,
-            Flip = image && decal.Reversed ? !decal.Flip : decal.Flip, Mask = mask, Parts = Counterparts(decal.Parts)
+            Flip = image && decal.Reversed ? !decal.Flip : decal.Flip,
+            Fx = !image || decal.Reversed ? decal.Fx?.Mirrored() : decal.Fx, Mask = mask, Parts = Counterparts(decal.Parts)
         };
     }
 
@@ -100,6 +102,9 @@ public partial class CarView
         _pairRow.Children.Clear();
         _editText.Visibility = decal?.Text != null ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
         _editText.Children.Clear();
+        _editCurve.Children.Clear();
+        if (decal?.Curve != null) _editCurve.Children.Add(Ui.Button(L.T("Editar curva", "Edit curve"), EditCurve, true,
+            L.T("Volta aos três pontos da linha. Enter aplica, Esc desfaz.", "Back to the three points of the line. Enter applies, Esc undoes.")));
         if (decal?.Text != null) _editText.Children.Add(Ui.Button(L.T("Editar texto", "Edit text"), OpenWords, true));
         if (decal == null || !Selected || PartnerOf(_selectedLayer!.Objects, _selectedIndex) < 0) return;
         _pairRow.Children.Add(Ui.Button(decal.Loose ? L.T("Separados", "Unlinked") : L.T("Vinculados", "Linked"),

@@ -117,3 +117,12 @@ Aba **Actions** → execução mais recente com ✓ → **Artifacts** → `PEGAS
 
 ## Licença
 MS-PL. Leitura de KN5 baseada em [AcTools](https://github.com/gro-ove/actools) (gro-ove).
+
+## 0.8.0
+
+- Linha (L) vira objeto: mover, apagar, espelhar, contorno, sombra e "Editar curva". A linha pendente fica presa ao carro.
+- Contorno e sombra para imagens, textos, formas, linhas e traços editáveis (painel Ajustar).
+- Template: branco só no mapa UV, preto ao redor.
+- Alinhar à câmera: a moldura acompanha a pintura na lataria.
+- Espelho: a cópia mantém a mesma inclinação.
+- Exibir > Cores reais (sem sombra).
