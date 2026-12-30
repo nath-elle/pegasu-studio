@@ -34,10 +34,11 @@ public partial class CarView
             button.Margin = new Thickness(0, 0, 2, 3);
             bar.Children.Add(button);
         }
-        void Show(bool text)
+        async void Show(bool text)
         {
             _textTab = text;
             DrawAssetsPanel();
+            if (text) await HoldWords();
         }
         Add("M3,4 L21,4 L21,20 L3,20 Z M5,17 L10,11 L14,15 L16,13 L19,17", () => Show(false), !_textTab, L.T("Estampas", "Stamps"));
         Add("M4,7 L4,4 L20,4 L20,7 M12,4 L12,20 M9,20 L15,20", () => Show(true), _textTab, L.T("Escrever texto", "Write text"));

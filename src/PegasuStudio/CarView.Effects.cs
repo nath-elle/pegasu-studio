@@ -13,6 +13,9 @@ public partial class CarView
     private Slider? _fxEdge, _fxShadow, _fxDistance, _fxAngle, _fxBlur;
     private readonly TextBlock _fxEdgeText = new(), _fxShadowText = new(), _fxDistanceText = new(), _fxAngleText = new(), _fxBlurText = new();
 
+    private static System.Windows.Media.Color Rgb(uint v) =>
+        System.Windows.Media.Color.FromRgb((byte)(v >> 16), (byte)(v >> 8), (byte)v);
+
     private Effects? PendingFx => _fx.Any ? _fx : null;
 
     private void SetupEffects()
@@ -74,9 +77,9 @@ public partial class CarView
         foreach (var element in new FrameworkElement[] { _fxDistance, _fxAngle, _fxBlur, _fxDistanceText, _fxAngleText, _fxBlurText })
             element.Visibility = fx.Shadow > 0 ? Visibility.Visible : Visibility.Collapsed;
         _fxButtons.Children.Clear();
-        _fxButtons.Children.Add(Ui.Button(L.T("Cor atual no contorno", "Current colour on outline"),
-            () => SetFx(f => f with { EdgeColor = Argb(_color), Edge = f.Edge > 0 ? f.Edge : 0.01f }, true)));
-        _fxButtons.Children.Add(Ui.Button(L.T("Cor atual na sombra", "Current colour on shadow"),
-            () => SetFx(f => f with { ShadowColor = Argb(_color), Shadow = f.Shadow > 0 ? f.Shadow : 0.6f }, true)));
+        _fxButtons.Children.Add(ColorPopup.Button(L.T("Cor do contorno", "Outline colour"), Rgb(fx.EdgeColor), _recent,
+            c => SetFx(f => f with { EdgeColor = Argb(c), Edge = f.Edge > 0 ? f.Edge : 0.01f }, true)));
+        _fxButtons.Children.Add(ColorPopup.Button(L.T("Cor da sombra", "Shadow colour"), Rgb(fx.ShadowColor), _recent,
+            c => SetFx(f => f with { ShadowColor = Argb(c), Shadow = f.Shadow > 0 ? f.Shadow : 0.6f }, true)));
     }
 }

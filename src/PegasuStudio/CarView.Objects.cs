@@ -489,7 +489,8 @@ public partial class CarView
         Buttons(_objectExtras, Ui.Button("◀", () => Nudge(-1, 0)), Ui.Button("▲", () => Nudge(0, 1)),
             Ui.Button("▼", () => Nudge(0, -1)), Ui.Button("▶", () => Nudge(1, 0)));
         Buttons(_objectExtras,
-            Ui.Button(L.T("Usar cor atual", "Use current colour"), () => Edit(d => d with { Color = Argb(_color) }, true)),
+            ColorPopup.Button(L.T("Cor", "Colour"), SelectedDecal is { } held ? Rgb(held.Color) : _color, _recent,
+                c => { Edit(d => d with { Color = Argb(c) }, true); DrawAdjustPanel(); }),
             Ui.Button(L.T("Mostrar/ocultar", "Show/hide"), () => Edit(d => d with { Visible = !d.Visible }, true)),
             Ui.Button(L.T("Duplicar", "Duplicate"), DuplicateSelected, false, "Ctrl+D"),
             Ui.Button(L.T("Apagar", "Delete"), DeleteSelected, false, "Delete"));

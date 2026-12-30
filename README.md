@@ -126,3 +126,9 @@ MS-PL. Leitura de KN5 baseada em [AcTools](https://github.com/gro-ove/actools) (
 - Alinhar à câmera: a moldura acompanha a pintura na lataria.
 - Espelho: a cópia mantém a mesma inclinação.
 - Exibir > Cores reais (sem sombra).
+
+## 0.8.1
+
+- Seletor de cor pequeno nos recursos de cor (contorno, sombra, tingir, recolorir, texto).
+- A ferramenta de texto já pega o texto para aplicar.
+- Template com fundo cinza suave fora do mapa UV.

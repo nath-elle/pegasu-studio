@@ -18,6 +18,7 @@ public sealed class ColorWheel : FrameworkElement
     private int _dragging; // 1 ring, 2 triangle
 
     public event Action? Picked;
+    public event Action? ShadeChosen;         // the mouse was let go inside the triangle
     public double Hue { get; private set; }
     public double Saturation { get; private set; } = 0.9;
     public double Value { get; private set; } = 0.9;
@@ -155,8 +156,10 @@ public sealed class ColorWheel : FrameworkElement
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
+        var shade = _dragging == 2;
         _dragging = 0;
         ReleaseMouseCapture();
+        if (shade) ShadeChosen?.Invoke();
     }
 
     private Point Relative(Point p) => new((p.X - Centre.X) / (Side / 2), (p.Y - Centre.Y) / (Side / 2));

@@ -74,6 +74,23 @@ public partial class CarView
     private bool EditingWords => Adjusting && SelectedDecal?.Text != null;
     private bool HoldingWords => _tool == Tool.Image && _asset != null && _texts.ContainsKey(_asset);
 
+    private bool _holdWanted;
+
+    // Opening the text tool puts the text straight in hand, ready to be placed.
+    private async Task HoldWords()
+    {
+        if (EditingWords) return;
+        if (string.IsNullOrWhiteSpace(_words.Text))
+        {
+            _loadingWords = true;
+            _words.Text = L.T("Texto", "Text");
+            _loadingWords = false;
+        }
+        await UseText();
+        _words.Focus();
+        _words.SelectAll(); // typing replaces the sample
+    }
+
     // ---------- the panel ----------
 
     private void DrawText()
@@ -82,7 +99,16 @@ public partial class CarView
         {
             _wordsWired = true;
             _style = _style with { Color = Argb(_color) };
-            _words.TextChanged += (_, _) => { if (!_loadingWords) Restyle(_style with { Words = _words.Text }, false); };
+            _words.TextChanged += (_, _) =>
+            {
+                if (_loadingWords) return;
+                Restyle(_style with { Words = _words.Text }, false);
+                if (EditingWords || HoldingWords) return;
+                // Typing with nothing in hand takes the text once the typing pauses.
+                _holdWanted = true;
+                _wordsTimer.Stop();
+                _wordsTimer.Start();
+            };
             _wordsTimer.Tick += async (_, _) => { _wordsTimer.Stop(); await ApplyWords(); };
         }
         _textBody.Children.Clear();
@@ -100,19 +126,8 @@ public partial class CarView
         _textBody.Children.Add(styles);
         _textBody.Children.Add(Fresh(_wordsPreview));
 
-        // A square that shows a colour of the text and takes the current one when clicked.
-        Button Colour(string label, uint value, Func<uint, TextStyle> set)
-        {
-            var row = new StackPanel { Orientation = Orientation.Horizontal };
-            row.Children.Add(new Border
-            {
-                Width = 14, Height = 14, CornerRadius = new CornerRadius(3), Margin = new Thickness(0, 0, 5, 0),
-                BorderBrush = Brushes.White, BorderThickness = new Thickness(1), Background = new SolidColorBrush(FromArgb(value))
-            });
-            row.Children.Add(new TextBlock { Text = label, FontSize = 11 });
-            return Ui.Button(row, () => Restyle(set(Argb(_color))), false,
-                L.T("Clique para usar a cor escolhida na roda de cores", "Click to use the colour chosen on the wheel"));
-        }
+        Button Colour(string label, uint value, Func<uint, TextStyle> set) =>
+            ColorPopup.Button(label, FromArgb(value), _recent, c => Restyle(set(Argb(c))));
         var colours = new WrapPanel();
         colours.Children.Add(Colour(L.T("Letras", "Letters"), _style.Color, c => _style with { Color = c }));
         colours.Children.Add(Colour(L.T("Contorno", "Outline"), _style.OutlineColor, c => _style with { OutlineColor = c }));
@@ -140,10 +155,13 @@ public partial class CarView
             Slide(L.T("Desfoque", "Blur"), 0, 0.2, _style.ShadowBlur, v => _style with { ShadowBlur = v }, Percent);
             Slide(L.T("Opacidade da sombra", "Shadow opacity"), 0.05, 1, _style.ShadowOpacity, v => _style with { ShadowOpacity = v }, Percent);
         }
-        var use = Ui.Button(EditingWords ? L.T("Usar como estampa nova", "Use as a new stamp") : L.T("Usar no carro", "Use on the car"),
-            async () => await UseText(), !EditingWords);
-        use.Margin = new Thickness(0, 6, 0, 0);
-        _textBody.Children.Add(use);
+        // A new text is already in hand; only one on the car needs a button to be used again.
+        if (EditingWords)
+        {
+            var use = Ui.Button(L.T("Usar como estampa nova", "Use as a new stamp"), async () => await UseText());
+            use.Margin = new Thickness(0, 6, 0, 0);
+            _textBody.Children.Add(use);
+        }
         PreviewWords();
     }
 
@@ -334,7 +352,13 @@ public partial class CarView
         var style = _style;
         var run = ++_wordsRun;
         var editing = EditingWords;
-        if (!editing && !HoldingWords) return;
+        var wanted = _holdWanted;
+        _holdWanted = false;
+        if (!editing && !HoldingWords)
+        {
+            if (wanted && _textTab && !string.IsNullOrWhiteSpace(_words.Text)) await UseText();
+            return;
+        }
         var (layer, index) = (_selectedLayer, _selectedIndex);
         var before = editing ? Parse(SelectedDecal!.Text!) : Parse(_texts[_asset!]);
         if (await BuildWords(style) is not { } id || run != _wordsRun) return;

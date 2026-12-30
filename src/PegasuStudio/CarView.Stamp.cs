@@ -243,13 +243,25 @@ public partial class CarView
             FillStamp();
         }, front, L.T("Não pinta o que está escondido atrás da lataria", "Leaves surfaces behind the bodywork alone")));
 
-        void Tint(int mode, string text, string tip) => _stampToggles.Children.Add(Ui.Button(text, () =>
+        // Tint and recolour ask for their colour right away.
+        var current = decal != null ? Rgb(decal.Color) : _color;
+        void Tint(int mode, string text, string tip)
         {
-            if (Adjusting) Edit(d => d with { Tint = mode, Color = Argb(_color) }, true);
-            else _tint = mode;
-            FillStamp();
-            _redraw = true;
-        }, tint == mode, tip));
+            void Set(System.Windows.Media.Color color)
+            {
+                if (Adjusting) Edit(d => d with { Tint = mode, Color = Argb(color) }, true);
+                else
+                {
+                    _tint = mode;
+                    if (mode != 0) SetColor(color, true);
+                }
+                FillStamp();
+                _redraw = true;
+            }
+            _stampToggles.Children.Add(mode == 0
+                ? Ui.Button(text, () => Set(current), tint == mode, tip)
+                : ColorPopup.Button(text, current, _recent, Set, tint == mode, tip));
+        }
         Tint(0, L.T("Original", "Original"), L.T("Cores da própria imagem", "The picture's own colours"));
         Tint(1, L.T("Tingir", "Tint"), L.T("Multiplica a imagem pela cor atual: o branco vira a cor, o preto continua preto",
             "Multiplies by the current colour: white takes it, black stays black"));

@@ -90,11 +90,11 @@ public static class SkinFiles
         foreach (var (texture, width, height, islands) in textures)
         {
             var data = new byte[width * height * 4];
-            // White where the car uses the texture, black around it; see-through sheets stay empty.
+            // White where the car uses the texture, soft grey around it; see-through sheets stay empty.
             if (islands != null)
                 for (var i = 0; i < width * height; i++)
                 {
-                    if (islands[i]) data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = 255;
+                    data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = (byte)(islands[i] ? 255 : 188);
                     data[i * 4 + 3] = 255;
                 }
             var image = new Pixels(width, height, data);

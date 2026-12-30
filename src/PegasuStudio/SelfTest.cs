@@ -629,8 +629,13 @@ public partial class CarView
         PaintDown(centre);
         check(Count(Color.FromRgb(255, 255, 0)) > 100, $"text colour is exact ({Count(Color.FromRgb(255, 255, 0))})");
         Undo();
+        _words.Text = "";
+        SetTool(Tool.Brush);
+        await HoldWords();
+        check(HoldingWords && _words.Text.Length > 0, "text tool puts a text in hand");
         _textTab = false;
         DrawAssetsPanel();
+        SetTool(Tool.Brush);
 
         SetTool(Tool.Square);
         SetSize(0.1);
@@ -657,7 +662,7 @@ public partial class CarView
         var blank = File.Exists(sheet) ? Pixels.Decode(File.ReadAllBytes(sheet)) : null;
         var texels = blank == null ? 0 : blank.Width * blank.Height;
         var white = blank == null ? 0 : Enumerable.Range(0, texels).Count(i => blank.Data[i * 4] == 255 && blank.Data[i * 4 + 1] == 255);
-        var black = blank == null ? 0 : Enumerable.Range(0, texels).Count(i => blank.Data[i * 4] == 0 && blank.Data[i * 4 + 3] == 255);
+        var black = blank == null ? 0 : Enumerable.Range(0, texels).Count(i => blank.Data[i * 4] == 188 && blank.Data[i * 4 + 3] == 255);
         check(_skin != skinBefore && white > texels / 2 && black > texels / 100 && white + black == texels,
             $"template is a new skin, white only on the UV map ({white}/{black}/{texels})");
 
