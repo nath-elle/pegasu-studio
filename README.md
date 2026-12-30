@@ -132,3 +132,21 @@ MS-PL. Leitura de KN5 baseada em [AcTools](https://github.com/gro-ove/actools) (
 - Seletor de cor pequeno nos recursos de cor (contorno, sombra, tingir, recolorir, texto).
 - A ferramenta de texto já pega o texto para aplicar.
 - Template com fundo cinza suave fora do mapa UV.
+
+## 0.9.0
+
+- Código reorganizado em módulos; nenhuma função muda.
+
+## Onde fica cada coisa (src/PegasuStudio)
+
+| Pasta | Conteúdo |
+|---|---|
+| `Model` | Objetos, camadas e ferramentas |
+| `Painting` | Pintura nas texturas, histórico, efeitos, simetria, UV |
+| `Rendering` | Desenho 3D (Direct3D 11) |
+| `Images` | Imagens, inventário e formatos |
+| `Files` | Carros, KN5, skins e projetos |
+| `Editor` | Tela do editor: `Input`, `Objects`, `Tools`, `Panels`, `Files` |
+| `Controls` | Controles de interface reutilizáveis |
+| `Home` | Tela inicial |
+| `Tests` | Teste automático |

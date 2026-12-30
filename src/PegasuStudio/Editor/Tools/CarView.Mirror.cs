@@ -11,17 +11,6 @@ public partial class CarView
 {
     private bool _mirror, _mirrorReversed;
 
-    private static Vector3 Across(Vector3 v) => new(-v.X, v.Y, v.Z);
-
-    private static Segment Across(in Segment segment)
-    {
-        var s = segment.Stamp;
-        return new Segment(Across(segment.From), s with
-        {
-            Center = Across(s.Center), Normal = Across(s.Normal), Right = Across(s.Right), Up = Across(s.Up)
-        });
-    }
-
     // The copy for the other side. Unless it is a true mirror image, texts and logos stay readable and,
     // by default, look the same from their side: same tilt.
     private Decal Mirrored(Decal decal)
@@ -36,20 +25,11 @@ public partial class CarView
                 data[y * mask.Width + x] = mask.Data[y * mask.Width + mask.Width - 1 - x];
             mask = new ObjectMask(mask.Width, mask.Height, data);
         }
-        var up = Across(decal.Up);
-        if (image && !decal.Reversed && !decal.Follow)
-        {
-            // The part of the tilt that leans sideways is turned around, so both sides look alike on screen.
-            var normal = Vector3.Normalize(decal.Normal);
-            var level = MathF.Abs(normal.Y) < 0.95f ? Vector3.UnitY : Vector3.UnitZ;
-            level = Vector3.Normalize(level - normal * Vector3.Dot(level, normal));
-            var side = Vector3.Cross(level, normal);
-            // Seen from the other side the sideways direction is reversed, so its part changes sign before mirroring.
-            up = Across(level * Vector3.Dot(decal.Up, level) - side * Vector3.Dot(decal.Up, side));
-        }
+        // Texts and logos keep the same tilt on screen; everything else is a true mirror image.
+        var up = image && !decal.Reversed && !decal.Follow ? Symmetry.SameTilt(decal.Up, decal.Normal) : Symmetry.Across(decal.Up);
         return decal with
         {
-            Center = Across(decal.Center), Normal = Across(decal.Normal), Up = up,
+            Center = Symmetry.Across(decal.Center), Normal = Symmetry.Across(decal.Normal), Up = up,
             Angle = !image || decal.Reversed || decal.Follow ? -decal.Angle : decal.Angle,
             Flip = image && decal.Reversed ? !decal.Flip : decal.Flip,
             Fx = !image || decal.Reversed ? decal.Fx?.Mirrored() : decal.Fx, Mask = mask, Parts = Counterparts(decal.Parts)

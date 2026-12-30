@@ -169,7 +169,8 @@ public partial class CarView
                 var image = file != null && File.Exists(file) ? Pixels.Decode(File.ReadAllBytes(file))
                     : _model.Textures.TryGetValue(texture, out var data) ? Pixels.Decode(data) : null;
                 int width = image?.Width ?? 2048, height = image?.Height ?? 2048;
-                textures.Add((texture, width, height, white ? Islands(texture, width, height) : null));
+                textures.Add((texture, width, height, white ? UvMap.Islands(_renderer.Meshes.Where(m => string.Equals(m.Diffuse, texture, StringComparison.OrdinalIgnoreCase))
+                    .Select(m => m.Mesh), width, height) : null));
             }
             SkinFiles.Blank(_folder, name, textures);
         }
@@ -187,40 +188,6 @@ public partial class CarView
         Ui.Inform(L.T($"Skin nova em branco criada na pasta “{name}”.", $"New blank skin created in the folder “{name}”."));
     }
 
-    // The texels of a texture that some part of the car shows, grown a little so edges stay white from far away.
-    private bool[] Islands(string texture, int width, int height)
-    {
-        var used = new bool[width * height];
-        var grow = Math.Max(2f, Math.Max(width, height) / 512f);
-        var size = new Vector2(width, height);
-        foreach (var gpu in _renderer!.Meshes.Where(m => string.Equals(m.Diffuse, texture, StringComparison.OrdinalIgnoreCase)))
-        {
-            var mesh = gpu.Mesh;
-            for (var i = 0; i + 2 < mesh.Indices.Length; i += 3)
-            {
-                Vector2 a = mesh.Uvs[mesh.Indices[i]] * size, b = mesh.Uvs[mesh.Indices[i + 1]] * size, c = mesh.Uvs[mesh.Indices[i + 2]] * size;
-                var area = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
-                if (!(MathF.Abs(area) > 1e-6f)) continue;
-                int left = (int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X)) - grow), right = (int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X)) + grow);
-                int top = (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y)) - grow), bottom = (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y)) + grow);
-                if (right - left > width * 2 || bottom - top > height * 2) continue;
-                var ea = -grow * Vector2.Distance(b, c) / MathF.Abs(area);
-                var eb = -grow * Vector2.Distance(c, a) / MathF.Abs(area);
-                var ec = -grow * Vector2.Distance(a, b) / MathF.Abs(area);
-                for (var y = top; y <= bottom; y++)
-                for (var x = left; x <= right; x++)
-                {
-                    float px = x + 0.5f, py = y + 0.5f;
-                    var wa = ((b.X - px) * (c.Y - py) - (c.X - px) * (b.Y - py)) / area;
-                    var wb = ((c.X - px) * (a.Y - py) - (a.X - px) * (c.Y - py)) / area;
-                    if (wa < ea || wb < eb || 1 - wa - wb < ec) continue;
-                    used[PaintDocument.Wrap(y, height) * width + PaintDocument.Wrap(x, width)] = true;
-                }
-            }
-        }
-        return used;
-    }
-
     // Replaces the stroke just painted by an object with the same shape, seen from its average direction.
     private void StrokeToObject(string? called = null, (Vector3 A, Vector3 M, Vector3 B)? curve = null)
     {
@@ -235,33 +202,7 @@ public partial class CarView
         var right = Vector3.Normalize(Vector3.Cross(up, normal));
         Vector2 Local(Vector3 p) => new(Vector3.Dot(p - origin, right), Vector3.Dot(p - origin, up));
         var lines = _strokePath.Select(s => (A: Local(s.From), B: Local(s.Stamp.Center), Radius: s.Stamp.HalfWidth)).ToList();
-        var low = lines.Aggregate(new Vector2(float.MaxValue), (v, l) => Vector2.Min(v, Vector2.Min(l.A, l.B) - new Vector2(l.Radius)));
-        var high = lines.Aggregate(new Vector2(float.MinValue), (v, l) => Vector2.Max(v, Vector2.Max(l.A, l.B) + new Vector2(l.Radius)));
-        var size = high - low;
-        var scale = MathF.Min(2000, 2048 / MathF.Max(size.X, size.Y)); // picture pixels per metre
-        int width = Math.Max(1, (int)(size.X * scale)), height = Math.Max(1, (int)(size.Y * scale));
-        var data = new byte[width * height * 4];
-        Array.Fill(data, (byte)255);
-        for (var i = 3; i < data.Length; i += 4) data[i] = 0;
-        foreach (var (a, b, radius) in lines)
-        {
-            Vector2 p0 = (a - low) * scale, p1 = (b - low) * scale;
-            var r = radius * scale;
-            var soft = MathF.Max((1 - (float)_hardness) * r, 1);
-            var sweep = p1 - p0;
-            var length = sweep.LengthSquared();
-            int left = Math.Max(0, (int)(MathF.Min(p0.X, p1.X) - r)), last = Math.Min(width - 1, (int)(MathF.Max(p0.X, p1.X) + r) + 1);
-            int bottom = Math.Max(0, (int)(MathF.Min(p0.Y, p1.Y) - r)), top = Math.Min(height - 1, (int)(MathF.Max(p0.Y, p1.Y) + r) + 1);
-            for (var y = bottom; y <= top; y++)
-            for (var x = left; x <= last; x++)
-            {
-                var p = new Vector2(x + 0.5f, y + 0.5f);
-                var along = length > 0 ? Math.Clamp(Vector2.Dot(p - p0, sweep) / length, 0, 1) : 1;
-                var cover = Math.Clamp((r - Vector2.Distance(p, p0 + sweep * along)) / soft, 0, 1);
-                var at = ((height - 1 - y) * width + x) * 4 + 3;
-                data[at] = Math.Max(data[at], (byte)(cover * 255 + 0.5f));
-            }
-        }
+        var (width, height, data, low, high, scale) = StrokePicture.Draw(lines, (float)_hardness);
 
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, data, width * 4)));
