@@ -20,7 +20,7 @@ public sealed partial class PaintSession
 
     // While a mask is being painted, the objects are not computed again for every step.
     // Drawn objects are kept: changing one does not draw all the others again. Limited, oldest first out.
-    private const long CacheBudget = 256L << 20;
+    private const long CacheBudget = 128L << 20;
     private readonly record struct Drawn(Decal Key, List<(PaintDocument, Dictionary<int, RasterTile>)> Tiles, long Bytes);
     private readonly Dictionary<Decal, LinkedListNode<Drawn>> _cache = new();
     private readonly LinkedList<Drawn> _recentlyDrawn = new();

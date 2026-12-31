@@ -40,6 +40,24 @@ internal static class ColorPopup
         var body = new StackPanel();
         body.Children.Add(wheel);
         body.Children.Add(swatches);
+        // The exact code: shows the current one and accepts another with Enter.
+        var hex = new TextBox
+        {
+            Text = $"#{start.R:X2}{start.G:X2}{start.B:X2}", MaxLength = 7, Margin = new Thickness(1, 6, 1, 0),
+            Background = Ui.Brush("#0F141C"), Foreground = Brushes.White, CaretBrush = Brushes.White,
+            BorderBrush = Ui.Brush("#2C3A4D"), ToolTip = "Hex + Enter"
+        };
+        hex.GotKeyboardFocus += (_, _) => hex.SelectAll();
+        hex.KeyDown += (_, e) =>
+        {
+            if (e.Key != System.Windows.Input.Key.Enter) return;
+            e.Handled = true;
+            var text = hex.Text.Trim().TrimStart('#');
+            if (text.Length == 6 && int.TryParse(text, System.Globalization.NumberStyles.HexNumber, null, out var v))
+                Choose(Color.FromRgb((byte)(v >> 16), (byte)(v >> 8), (byte)v));
+            else hex.Foreground = Brushes.OrangeRed;
+        };
+        body.Children.Add(hex);
         popup.Child = new Border
         {
             Background = Ui.Brush("#171D27"), BorderBrush = Ui.Brush("#2C3A4D"), BorderThickness = new Thickness(1),

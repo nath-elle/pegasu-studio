@@ -171,6 +171,7 @@ public partial class CarView
             _folderName.Text = meta.Folder;
             foreach (var (key, value) in meta.Ui)
                 if (_ui.TryGetValue(key, out var box)) box.Text = value;
+            App.ReleaseMemory(); // what was only needed while reading
             DrawTopBar();
             TitleChanged?.Invoke(TabTitle);
             return true;
