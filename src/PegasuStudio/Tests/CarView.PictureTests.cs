@@ -20,8 +20,9 @@ public partial class CarView
         var black = Enumerable.Range(0, 4 * 4 * 4).Select(i => i % 4 == 3 ? (byte)255 : (byte)0).ToArray();
         var doc = new PaintDocument("t", new Pixels(16, 16, white), new Pixels(4, 4, black), 1);
         var layer = new Layer();
-        var data = layer.Data["t"] = new byte[16 * 16 * 4];
+        var data = new byte[16 * 16 * 4];
         for (var i = 0; i < 16 * 8; i++) (data[i * 4 + 2], data[i * 4 + 3]) = (255, 255);
+        layer.Data["t"] = TileMap.From(16, 16, data);
         doc.Compose(new Int32Rect(0, 0, 16, 16), new[] { layer });
         var texels = Enumerable.Range(0, 16 * 16).ToArray();
         check(texels.All(i => doc.Composed[i * 4 + 3] == 255 && doc.Composed[i * 4] == 0 && doc.Composed[i * 4 + 1] == 0)
@@ -54,8 +55,9 @@ public partial class CarView
         var black = Enumerable.Range(0, 4 * 4 * 4).Select(i => i % 4 == 3 ? (byte)255 : (byte)0).ToArray();
         var doc = new PaintDocument("t", new Pixels(16, 16, gray), new Pixels(4, 4, black), 1);
         var layer = new Layer();
-        var data = layer.Data["t"] = new byte[16 * 16 * 4];
+        var data = new byte[16 * 16 * 4];
         for (var i = 0; i < 16 * 16; i++) (data[i * 4 + 2], data[i * 4 + 3]) = (240, 255);
+        layer.Data["t"] = TileMap.From(16, 16, data);
         doc.Compose(new Int32Rect(0, 0, 16, 16), new[] { layer });
         check(doc.Composed[2] == 240, $"colour kept on shaded paint ({doc.Composed[2]})");
     }

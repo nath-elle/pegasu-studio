@@ -15,7 +15,7 @@ public sealed partial class PaintSession
     private sealed class Touched
     {
         public required PaintDocument Document;
-        public required byte[] Buffer;
+        public required TileMap Buffer;
         public readonly Dictionary<int, (byte[] Before, byte[] Mask)> Tiles = new();
     }
 

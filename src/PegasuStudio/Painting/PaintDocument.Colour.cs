@@ -38,8 +38,20 @@ public sealed partial class PaintDocument
 
     private void Row(int y, Int32Rect area, Stack[] layers)
     {
+        // The tiles of each layer under this stretch of the row.
+        var here = new (byte[]? Paint, byte[]? Objects, byte[]? Top)[layers.Length];
+        var current = -1;
+        int first = y / Tile * Columns, line = y % Tile * Tile;
         for (var x = area.X; x < area.X + area.Width; x++)
         {
+            var tile = first + x / Tile;
+            if (tile != current)
+            {
+                current = tile;
+                for (var l = 0; l < layers.Length; l++)
+                    here[l] = (layers[l].Paint?[tile], layers[l].Objects?[tile], layers[l].Top?[tile]);
+            }
+            var local = (line + x % Tile) * 4;
             var at = (y * Width + x) * 4;
             float b = Base.Data[at], g = Base.Data[at + 1], r = Base.Data[at + 2], a = Base.Data[at + 3];
             // Where the game tints the texture with the paint colour, the base only holds shading.
@@ -53,13 +65,13 @@ public sealed partial class PaintDocument
                 tg = _tintG + (1 - _tintG) * keep;
                 tr = _tintR + (1 - _tintR) * keep;
             }
-            foreach (var layer in layers)
+            for (var l = 0; l < layers.Length; l++)
             {
                 float pb = 0, pg = 0, pr = 0, pa = 0;
-                Add(layer.Paint, at, ref pb, ref pg, ref pr, ref pa);
-                Add(layer.Objects, at, ref pb, ref pg, ref pr, ref pa);
-                Add(layer.Top, at, ref pb, ref pg, ref pr, ref pa);
-                var cover = pa * layer.Opacity;
+                Add(here[l].Paint, local, ref pb, ref pg, ref pr, ref pa);
+                Add(here[l].Objects, local, ref pb, ref pg, ref pr, ref pa);
+                Add(here[l].Top, local, ref pb, ref pg, ref pr, ref pa);
+                var cover = pa * layers[l].Opacity;
                 if (cover <= 0) continue;
                 // Blends what is seen on the car, so soft edges never turn pale.
                 b = Mix(b, pb * shade, ref tb, cover);

@@ -127,10 +127,11 @@ public partial class CarView
         var doc = new PaintDocument("gutter.dds", new Pixels(256, 256, new byte[256 * 256 * 4]), null, 1);
         doc.SetCoverage(new[] { (new System.Numerics.Vector2(0.4f, 0.4f), new System.Numerics.Vector2(0.6f, 0.4f), new System.Numerics.Vector2(0.4f, 0.6f)) });
         var layer = new Layer();
-        var data = layer.Data["gutter.dds"] = new byte[256 * 256 * 4];
+        var data = new byte[256 * 256 * 4];
         for (var y = 90; y < 170; y++)
         for (var x = 90; x < 170; x++) { data[(y * 256 + x) * 4 + 2] = 255; data[(y * 256 + x) * 4 + 3] = 255; }
         for (var i = 0; i < 256 * 256; i++) if (i % 256 < 101 || i / 256 < 101) data[i * 4 + 3] = 0;
+        layer.Data["gutter.dds"] = TileMap.From(256, 256, data);
         doc.Compose(new Int32Rect(0, 0, 256, 256), new[] { layer });
         check(doc.Composed[(110 * 256 + 90) * 4 + 2] == 255 && doc.Composed[(110 * 256 + 20) * 4 + 2] == 0, "paint padded around surfaces");
 

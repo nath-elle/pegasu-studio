@@ -127,7 +127,7 @@ public sealed partial class PaintDocument
     }
 
     // What one layer holds for this texture, from bottom to top.
-    private readonly record struct Stack(byte[]? Paint, byte[]? Objects, byte[]? Top, float Opacity);
+    private readonly record struct Stack(TileMap? Paint, TileMap? Objects, TileMap? Top, float Opacity);
 
     private Stack[] Visible(IReadOnlyList<Layer> layers)
     {

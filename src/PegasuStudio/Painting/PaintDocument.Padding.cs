@@ -94,9 +94,9 @@ public sealed partial class PaintDocument
         int w = Math.Min(Width, rect.X + rect.Width + Gutter) - left, h = Math.Min(Height, rect.Y + rect.Height + Gutter) - top;
         bool Painted(int at)
         {
-            var k = at * 4 + 3;
+            int x = at % Width, y = at / Width;
             foreach (var l in layers)
-                if ((l.Paint != null && l.Paint[k] > 0) || (l.Objects != null && l.Objects[k] > 0) || (l.Top != null && l.Top[k] > 0))
+                if ((l.Paint != null && l.Paint.Alpha(x, y) > 0) || (l.Objects != null && l.Objects.Alpha(x, y) > 0) || (l.Top != null && l.Top.Alpha(x, y) > 0))
                     return true;
             return false;
         }

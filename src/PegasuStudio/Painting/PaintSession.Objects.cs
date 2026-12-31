@@ -80,14 +80,12 @@ public sealed partial class PaintSession
         if (layer.Top.Count == 0) return false;
         foreach (var (doc, tiles) in TilesOf(decal))
         {
-            if (!layer.Top.TryGetValue(doc.TextureName, out var top)) continue;
+            if (!layer.Top.TryGetValue(doc.TextureName, out var map)) continue;
             foreach (var (index, tile) in tiles)
             {
-                var r = doc.TileRect(index);
-                for (var y = 0; y < r.Height; y++)
-                for (var x = 0; x < r.Width; x++)
-                    if (tile.Pixels[(y * PaintDocument.Tile + x) * 4 + 3] > 0 && top[((r.Y + y) * doc.Width + r.X + x) * 4 + 3] > 0)
-                        return true;
+                if (map[index] is not { } top) continue;
+                for (var i = 3; i < top.Length; i += 4)
+                    if (tile.Pixels[i] > 0 && top[i] > 0) return true;
             }
         }
         return false;
@@ -106,16 +104,11 @@ public sealed partial class PaintSession
         var dirty = new Dictionary<PaintDocument, HashSet<int>>();
         HashSet<int> Dirty(PaintDocument doc) => dirty.TryGetValue(doc, out var set) ? set : dirty[doc] = new HashSet<int>();
 
-        foreach (var (name, tiles) in layer.RasterTiles)
+        foreach (var (name, raster) in layer.Raster)
         {
-            if (!Documents.TryGetValue(name, out var doc) || !layer.Raster.TryGetValue(name, out var raster)) continue;
-            foreach (var tile in tiles)
-            {
-                var r = doc.TileRect(tile);
-                for (var y = r.Y; y < r.Y + r.Height; y++) Array.Clear(raster, (y * doc.Width + r.X) * 4, r.Width * 4);
-                Dirty(doc).Add(tile);
-            }
-            tiles.Clear();
+            if (!Documents.TryGetValue(name, out var doc)) continue;
+            foreach (var tile in raster.Present) Dirty(doc).Add(tile);
+            raster.Clear();
         }
 
         for (var i = 0; i < layer.Objects.Count; i++)
@@ -125,24 +118,17 @@ public sealed partial class PaintSession
             var ghost = Ghost is { } g && g.Layer == layer && g.Index == i ? 0.3f : 0;
             foreach (var (doc, tiles) in TilesOf(decal))
             {
-                if (!layer.Raster.TryGetValue(doc.TextureName, out var raster))
-                    layer.Raster[doc.TextureName] = raster = new byte[doc.Width * doc.Height * 4];
-                if (!layer.RasterTiles.TryGetValue(doc.TextureName, out var used))
-                    layer.RasterTiles[doc.TextureName] = used = new HashSet<int>();
+                var raster = DataOf(layer.Raster, doc);
                 foreach (var (index, tile) in tiles)
                 {
-                    Composite(raster, doc, index, tile, decal.Mask, ghost);
-                    used.Add(index);
+                    Composite(raster.Ensure(index), doc, index, tile, decal.Mask, ghost);
                     Dirty(doc).Add(index);
                 }
             }
         }
 
-        foreach (var name in layer.RasterTiles.Where(p => p.Value.Count == 0).Select(p => p.Key).ToList())
-        {
-            layer.RasterTiles.Remove(name);
+        foreach (var name in layer.Raster.Where(p => !p.Value.Present.Any()).Select(p => p.Key).ToList())
             layer.Raster.Remove(name);
-        }
         foreach (var (doc, tiles) in dirty)
         {
             doc.Changed = true;
@@ -280,7 +266,7 @@ public sealed partial class PaintSession
                 : mask.Sample(tile.Uv[from / 2] / 65535f, tile.Uv[from / 2 + 1] / 65535f);
             var top = pixels[from + 3] / 255f * MathF.Max(show, ghost);
             if (top <= 0) continue;
-            var to = ((r.Y + y) * doc.Width + r.X + x) * 4;
+            var to = from;
             var under = raster[to + 3] / 255f * (1 - top);
             var result = top + under;
             for (var k = 0; k < 3; k++) raster[to + k] = (byte)((pixels[from + k] * top + raster[to + k] * under) / result + 0.5f);

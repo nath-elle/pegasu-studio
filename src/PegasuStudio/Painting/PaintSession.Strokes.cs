@@ -35,7 +35,7 @@ public sealed partial class PaintSession
         var layer = ActiveLayer;
         var buffers = onTop ? layer.Top : layer.Data;
         if (erase && !buffers.ContainsKey(doc.TextureName)) return;
-        byte[]? target = null;
+        TileMap? target = null;
         int width = doc.Width, height = doc.Height, columns = doc.Columns;
         var bounds = segments.Select(s => (Segment: s, s.Low, s.High, s.Reach)).ToArray();
         var low = bounds.Aggregate(new Vector3(float.MaxValue), (v, s) => Vector3.Min(v, s.Low));
@@ -46,6 +46,7 @@ public sealed partial class PaintSession
         _stroke.TryGetValue((doc, onTop), out var touched);
         var current = -1;
         (byte[] Before, byte[] Mask) store = default;
+        byte[]? into = null; // the tile being painted
         var shields = FrontOnly ? segments.Select(s => ShieldOf(s)).ToArray() : null;
         var most = (byte)(opacity * 255 + 0.5f);
 
@@ -144,12 +145,13 @@ public sealed partial class PaintSession
                                 target ??= DataOf(buffers, doc);
                                 if (touched == null) _stroke[(doc, onTop)] = touched = new Touched { Document = doc, Buffer = target };
                                 if (!touched.Tiles.TryGetValue(index, out store))
-                                    touched.Tiles[index] = store = (Snapshot(target, doc, index), new byte[tile * tile]);
+                                    touched.Tiles[index] = store = (Snapshot(target, index), new byte[tile * tile]);
+                                into = target.Ensure(index);
                                 current = index;
                             }
                             if (value <= store.Mask[local]) continue;
                             store.Mask[local] = value;
-                            Over(target!, (ty * width + tx) * 4, store.Before, local * 4, color, value / 255f, erase);
+                            Over(into!, local * 4, store.Before, local * 4, color, value / 255f, erase);
                             dirty.Add(index);
                         }
                     }
@@ -169,6 +171,8 @@ public sealed partial class PaintSession
         const int tile = PaintDocument.Tile;
         int width = doc.Width, height = doc.Height;
         var target = DataOf(ActiveLayer.Data, doc);
+        byte[]? into = null;
+        var current = -1;
         if (!_stroke.TryGetValue((doc, false), out var touched))
             _stroke[(doc, false)] = touched = new Touched { Document = doc, Buffer = target };
         var value = (byte)(opacity * 255 + 0.5f);
@@ -199,12 +203,13 @@ public sealed partial class PaintSession
                     int tx = PaintDocument.Wrap(x, width), ty = PaintDocument.Wrap(y, height);
                     var index = ty / tile * doc.Columns + tx / tile;
                     if (!touched.Tiles.TryGetValue(index, out var store))
-                        touched.Tiles[index] = store = (Snapshot(target, doc, index), new byte[tile * tile]);
+                        touched.Tiles[index] = store = (Snapshot(target, index), new byte[tile * tile]);
                     var local = ty % tile * tile + tx % tile;
                     if (value <= store.Mask[local]) continue;
+                    if (index != current) (into, current) = (target.Ensure(index), index);
                     store.Mask[local] = value;
                     var at = ty * width + tx;
-                    Over(target, at * 4, store.Before, local * 4,
+                    Over(into!, local * 4, store.Before, local * 4,
                         mode == 0 ? color : doc.Tinting(at, color, mode == 2 ? white : 255), value / 255f, false);
                     dirty.Add(index);
                 }
@@ -213,22 +218,15 @@ public sealed partial class PaintSession
         if (dirty.Count > 0) doc.Compose(dirty, Layers);
     }
 
-    private static byte[] DataOf(Dictionary<string, byte[]> buffers, PaintDocument doc)
+    private static TileMap DataOf(Dictionary<string, TileMap> buffers, PaintDocument doc)
     {
         if (!buffers.TryGetValue(doc.TextureName, out var data))
-            buffers[doc.TextureName] = data = new byte[doc.Width * doc.Height * 4];
+            buffers[doc.TextureName] = data = new TileMap(doc.Width, doc.Height);
         return data;
     }
 
-    // Copy of one tile, with rows of a full tile width.
-    private static byte[] Snapshot(byte[] data, PaintDocument doc, int tile)
-    {
-        var r = doc.TileRect(tile);
-        var result = new byte[PaintDocument.Tile * PaintDocument.Tile * 4];
-        for (var y = 0; y < r.Height; y++)
-            Buffer.BlockCopy(data, ((r.Y + y) * doc.Width + r.X) * 4, result, y * PaintDocument.Tile * 4, r.Width * 4);
-        return result;
-    }
+    // Copy of one tile as it is now.
+    private static byte[] Snapshot(TileMap map, int tile) => map[tile] is { } data ? (byte[])data.Clone() : new byte[TileMap.Bytes];
 
     private static void Over(byte[] target, int to, byte[] under, int at, Color color, float alpha, bool erase)
     {
@@ -258,9 +256,11 @@ public sealed partial class PaintSession
         {
             var (t, pair) = item;
             var area = t.Value.Document.TileRect(pair.Key);
-            var now = Snapshot(t.Value.Buffer, t.Value.Document, pair.Key);
+            var now = Snapshot(t.Value.Buffer, pair.Key);
             return new Piece(t.Value.Document.TextureName, t.Key.Item2, area, Shrink(pair.Value.Before, area), Shrink(now, area));
         }).ToList();
+        foreach (var t in _stroke.Values)
+            foreach (var index in t.Tiles.Keys) t.Buffer.DropIfClear(index);
         _stroke.Clear();
 
         if (pieces.Count == 0)
@@ -279,7 +279,9 @@ public sealed partial class PaintSession
         foreach (var p in step.Pieces)
         {
             if (!Documents.TryGetValue(p.Texture, out var doc)) continue;
-            Paste(DataOf(p.Top ? step.Layer.Top : step.Layer.Data, doc), doc.Width, p.Area, redo ? p.New : p.Old);
+            var map = DataOf(p.Top ? step.Layer.Top : step.Layer.Data, doc);
+            map.Paste(p.Area, redo ? p.New : p.Old);
+            map.DropIfClear(p.Area.Y / PaintDocument.Tile * doc.Columns + p.Area.X / PaintDocument.Tile);
             touched.Add((doc, p.Area));
         }
         if (step.Added && !redo)
@@ -296,11 +298,5 @@ public sealed partial class PaintSession
         for (var y = 0; y < r.Height; y++)
             Buffer.BlockCopy(tile, y * PaintDocument.Tile * 4, result, y * r.Width * 4, r.Width * 4);
         return result;
-    }
-
-    private static void Paste(byte[] target, int width, Int32Rect r, byte[] piece)
-    {
-        for (var y = 0; y < r.Height; y++)
-            Buffer.BlockCopy(piece, y * r.Width * 4, target, ((r.Y + y) * width + r.X) * 4, r.Width * 4);
     }
 }

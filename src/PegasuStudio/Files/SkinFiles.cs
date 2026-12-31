@@ -124,9 +124,7 @@ public static class SkinFiles
         {
             if (!layer.Visible || layer.Opacity <= 0) continue;
             foreach (var buffers in new[] { layer.Data, layer.Raster, layer.Top })
-                if (buffers.TryGetValue(texture, out var data))
-                    for (var i = 3; i < data.Length; i += 4)
-                        if (data[i] != 0) return true;
+                if (buffers.TryGetValue(texture, out var data) && data.Painted()) return true;
         }
         return false;
     }

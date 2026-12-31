@@ -193,12 +193,19 @@ public partial class CarView
         foreach (var name in names)
         {
             if (DocumentFor(name) is not { } doc) continue;
-            var data = new byte[doc.Width * doc.Height * 4];
-            for (var i = 0; i < data.Length; i += 4)
+            var map = new TileMap(doc.Width, doc.Height);
+            for (var tile = 0; tile < doc.Columns * doc.Rows; tile++)
             {
-                data[i] = _color.B; data[i + 1] = _color.G; data[i + 2] = _color.R; data[i + 3] = 255;
+                var r = doc.TileRect(tile);
+                var data = map.Ensure(tile);
+                for (var y = 0; y < r.Height; y++)
+                for (var x = 0; x < r.Width; x++)
+                {
+                    var i = (y * PaintDocument.Tile + x) * 4;
+                    data[i] = _color.B; data[i + 1] = _color.G; data[i + 2] = _color.R; data[i + 3] = 255;
+                }
             }
-            layer.Data[name] = data;
+            layer.Data[name] = map;
             doc.Changed = true;
         }
         if (layer.Data.Count > 0) Change(s => s.AddLayer(layer, L.T("Preencher", "Fill")));

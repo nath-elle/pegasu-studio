@@ -102,6 +102,8 @@ public partial class CarView
         await NewTest(centre, Check);
         var layers = _session.Layers.Count;
 
+        var maps = _session.Layers.SelectMany(l => l.Data.Values.Concat(l.Raster.Values).Concat(l.Top.Values)).ToList();
+        Say($"memory layers: {maps.Sum(m => m.Held) / 1048576.0:0.0} MB, full buffers would be {maps.Sum(m => (long)m.Width * m.Height * 4) / 1048576.0:0.0} MB");
         _folderName.Text = "pegasu_selftest";
         SaveSkin();
         Check(File.Exists(Path.Combine(_folder, "skins", "pegasu_selftest", "body.png")), "skin saved");
@@ -109,7 +111,12 @@ public partial class CarView
         var dds = new PaintDocument("selftest.dds", new Pixels(256, 256, new byte[256 * 256 * 4]), null, 1) { Changed = true };
         var untouched = new PaintDocument("untouched.dds", new Pixels(256, 256, new byte[256 * 256 * 4]), null, 1) { Changed = true };
         var mark = new Layer();
-        (mark.Data["selftest.dds"] = new byte[256 * 256 * 4])[3] = 255;
+        var dot = new byte[256 * 256 * 4];
+        dot[3] = 255;
+        mark.Data["selftest.dds"] = TileMap.From(256, 256, dot);
+        var big = new TileMap(4096, 4096);
+        big.Paste(new Int32Rect(100, 100, 1, 1), new byte[] { 1, 2, 3, 255 });
+        Check(big.Held == TileMap.Bytes && big.Alpha(100, 100) == 255, $"a dot on a large layer takes one tile ({big.Held / 1024} KB)");
         var (textures, bytes) = SkinFiles.Save(_folder, _skin, "pegasu_dds", new[] { dds, untouched }, new[] { mark }, UiValues(), false);
         var written = Path.Combine(_folder, "skins", "pegasu_dds", "selftest.dds");
         Check(textures.Count == 1 && bytes < 100_000 && Pixels.Decode(File.ReadAllBytes(written)) is { Width: 256 }
@@ -126,7 +133,7 @@ public partial class CarView
         var full = Picture();
         var count = _session.Position;
         Change(s => s.GoTo(0));
-        Check(steps > 2 && count == steps && _session.Layers.Count == 1 && !_session.Layers[0].Data.Any(d => d.Value.Any(v => v != 0)),
+        Check(steps > 2 && count == steps && _session.Layers.Count == 1 && !_session.Layers[0].Data.Any(d => d.Value.Painted()),
             $"history reopened and undone ({count} steps)");
         Change(s => s.GoTo(count));
         Check(_session.Layers.Count == layers && full.SequenceEqual(Picture()), "history done again");

@@ -16,15 +16,14 @@ public sealed class Layer
     public double Opacity = 1;
     public Tool Icon = Tool.Brush;
     public uint Color = 0xFF808080;
-    public readonly Dictionary<string, byte[]> Data = new(StringComparer.OrdinalIgnoreCase); // straight-alpha BGRA
+    public readonly Dictionary<string, TileMap> Data = new(StringComparer.OrdinalIgnoreCase);
 
     // Objects are kept as they are; their pixels are drawn again whenever one changes.
     public readonly List<Decal> Objects = new();
-    public readonly Dictionary<string, byte[]> Raster = new(StringComparer.OrdinalIgnoreCase);
-    public readonly Dictionary<string, HashSet<int>> RasterTiles = new(StringComparer.OrdinalIgnoreCase);
+    public readonly Dictionary<string, TileMap> Raster = new(StringComparer.OrdinalIgnoreCase);
 
     // Brush paint added after the objects: it stays above them, in the same layer.
-    public readonly Dictionary<string, byte[]> Top = new(StringComparer.OrdinalIgnoreCase);
+    public readonly Dictionary<string, TileMap> Top = new(StringComparer.OrdinalIgnoreCase);
 
     public bool Has(string texture) => Data.ContainsKey(texture) || Raster.ContainsKey(texture) || Top.ContainsKey(texture);
 }

@@ -76,13 +76,12 @@ public partial class CarView
         if (!_session.Documents.TryGetValue(hit.Mesh.Diffuse!, out var doc)) return null;
         var x = PaintDocument.Wrap((int)MathF.Floor(hit.Uv.X * doc.Width), doc.Width);
         var y = PaintDocument.Wrap((int)MathF.Floor(hit.Uv.Y * doc.Height), doc.Height);
-        var at = (y * doc.Width + x) * 4 + 3;
         for (var l = _session.Layers.Count - 1; l >= 0; l--)
         {
             var layer = _session.Layers[l];
             if (!layer.Visible) continue;
             foreach (var buffers in new[] { layer.Top, layer.Data })
-                if (buffers.TryGetValue(doc.TextureName, out var data) && data[at] > 16) return layer;
+                if (buffers.TryGetValue(doc.TextureName, out var data) && data.Alpha(x, y) > 16) return layer;
         }
         return null;
     }

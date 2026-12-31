@@ -84,6 +84,12 @@ public sealed class ProjectFile
                 using var s = zip.CreateEntry(name, CompressionLevel.Fastest).Open();
                 s.Write(data);
             }
+            void WriteTiles(string name, TileMap map)
+            {
+                using var s = zip.CreateEntry(name, CompressionLevel.Fastest).Open();
+                var row = new byte[map.Width * 4];
+                for (var y = 0; y < map.Height; y++) { map.ReadRow(y, row); s.Write(row); }
+            }
             using (var s = zip.CreateEntry("project.json").Open()) JsonSerializer.Serialize(s, meta);
             // The images travel inside the project, so it opens on another computer.
             foreach (var id in assets)
@@ -92,9 +98,9 @@ public sealed class ProjectFile
             for (var l = 0; l < all.Count; l++)
             {
                 var top = meta.Layers[l].Top!;
-                for (var t = 0; t < top.Count; t++) Write($"{l}/top{t}.bgra", all[l].Top[top[t]]);
+                for (var t = 0; t < top.Count; t++) WriteTiles($"{l}/top{t}.bgra", all[l].Top[top[t]]);
                 var names = meta.Layers[l].Textures;
-                for (var t = 0; t < names.Count; t++) Write($"{l}/{t}.bgra", all[l].Data[names[t]]);
+                for (var t = 0; t < names.Count; t++) WriteTiles($"{l}/{t}.bgra", all[l].Data[names[t]]);
             }
             for (var i = 0; i < session.History.Count; i++)
                 if (session.History[i] is PaintStep paint)
@@ -149,6 +155,19 @@ public sealed class ProjectFile
             return data;
         }
 
+        TileMap ReadTiles(string name, PaintDocument doc)
+        {
+            var map = new TileMap(doc.Width, doc.Height);
+            var row = new byte[doc.Width * 4];
+            using var s = (zip.GetEntry(name) ?? throw new InvalidDataException(name)).Open();
+            for (var y = 0; y < doc.Height; y++)
+            {
+                s.ReadExactly(row);
+                map.Paste(new System.Windows.Int32Rect(0, y, doc.Width, 1), row);
+            }
+            return map;
+        }
+
         var loaded = new Dictionary<string, ObjectMask>();
         Decal Rebuild(DecalInfo o, string oldEntry)
         {
@@ -177,11 +196,11 @@ public sealed class ProjectFile
             var layer = new Layer { Name = info.Name, Visible = info.Visible, Opacity = info.Opacity, Icon = info.Icon, Color = info.Color };
             for (var t = 0; t < info.Textures.Count; t++)
                 if (session.Documents.TryGetValue(info.Textures[t], out var doc))
-                    layer.Data[doc.TextureName] = Read($"{l}/{t}.bgra", doc.Width * doc.Height * 4);
+                    layer.Data[doc.TextureName] = ReadTiles($"{l}/{t}.bgra", doc);
             var top = info.Top ?? new List<string>();
             for (var t = 0; t < top.Count; t++)
                 if (session.Documents.TryGetValue(top[t], out var doc))
-                    layer.Top[doc.TextureName] = Read($"{l}/top{t}.bgra", doc.Width * doc.Height * 4);
+                    layer.Top[doc.TextureName] = ReadTiles($"{l}/top{t}.bgra", doc);
             var objects = info.Objects ?? new List<DecalInfo>();
             for (var i = 0; i < objects.Count; i++) layer.Objects.Add(Rebuild(objects[i], $"masks/{l}-{i}"));
             all.Add(layer);

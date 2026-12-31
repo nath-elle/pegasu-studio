@@ -28,9 +28,10 @@ public sealed partial class PaintSession
             foreach (var layer in Layers)
             foreach (var buffers in new[] { layer.Data, layer.Top })
                 if (buffers.TryGetValue(name, out var data))
-                    buffers[name] = new Pixels(old.Width, old.Height, data).ResizePaint(doc.Width, doc.Height).Data;
+                    buffers[name] = TileMap.From(doc.Width, doc.Height,
+                        new Pixels(old.Width, old.Height, data.ToArray()).ResizePaint(doc.Width, doc.Height).Data);
         }
-        foreach (var layer in Layers) { layer.Raster.Clear(); layer.RasterTiles.Clear(); }
+        foreach (var layer in Layers) { layer.Raster.Clear(); }
         ForgetDrawn();
         _history.Clear();
         Position = 0;
