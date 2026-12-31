@@ -105,7 +105,12 @@ public partial class CarView
         _handle = Handle.None;
         _snappedX = _snappedY = false;
         if (GrabHandle(at)) return true;
-        if (Raycast(at, m => m.Diffuse != null) is not { } hit) return false;
+        if (Raycast(at, m => m.Diffuse != null) is not { } hit)
+        {
+            // Off the car: lets go of what was chosen.
+            if (SelectedDecal != null || _paintLayer != null) Deselect();
+            return false;
+        }
         if (Find(hit) is not { } found)
         {
             if (PaintAt(hit) is { } paint && paint != _paintLayer) PickPaint(paint);
