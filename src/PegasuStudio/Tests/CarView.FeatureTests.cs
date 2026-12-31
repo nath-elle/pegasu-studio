@@ -100,6 +100,15 @@ public partial class CarView
         Change(s => s.GoTo(start));
     }
 
+    // Fingerprint of every painted texture: a change in how paint is stored must not change one bit.
+    private string Print()
+    {
+        if (_session.Documents.Count == 0) return "-";
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        foreach (var d in _session.Documents.Values.OrderBy(d => d.TextureName)) hash.AppendData(d.Composed);
+        return Convert.ToHexString(hash.GetHashAndReset())[..16];
+    }
+
     private async Task ToolsTest(Point centre, Action<bool, string> check)
     {
         StartSession(new PaintSession()); // without the stickers of the earlier checks
