@@ -143,7 +143,7 @@ public partial class CarView
         var outline = new PointCollection();
         var corners = new[] { (-1f, -1f), (1f, -1f), (1f, 1f), (-1f, 1f) };
         // A projected object is followed along the bodywork; a flat one only needs its corners.
-        var steps = s.Deep ? 8 : 1;
+        var steps = !s.Deep ? 1 : _dragging ? 2 : 8;
         for (var side = 0; side < 4; side++)
         for (var i = 0; i < steps; i++)
         {
@@ -277,8 +277,7 @@ public partial class CarView
         }
         _draft = next;
         Lift();
-        _redraw = true;
-        FillAdjust();
+        _redraw = true; // the adjust window is refreshed when the handle is let go
     }
 
     // Lines an object being moved up with the others and with the middle of the car.

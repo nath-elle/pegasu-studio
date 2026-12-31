@@ -27,11 +27,9 @@ public partial class CarView
             // The object last placed or selected, or the top one of the current layer.
             if (!Selected && _session.ActiveLayer.Objects.Count > 0)
                 (_selectedLayer, _selectedIndex) = (_session.ActiveLayer, _session.ActiveLayer.Objects.Count - 1);
-            _session.Caching = true;
             if (Selected) SetGhost((_selectedLayer!, _selectedIndex));
         }
         else if (previous == Tool.Cut && _tool != Tool.Cut) SetGhost(null);
-        _session.Caching = IsMaskTool(_tool);
     }
 
     private void SetGhost((Layer Layer, int Index)? target)

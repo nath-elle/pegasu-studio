@@ -27,7 +27,7 @@ public partial class CarView
     private readonly record struct Hit(GpuMesh Mesh, Vector3 Point, Vector3 Normal, Vector2 Uv, float MetresPerUv);
 
     private bool Paintable(GpuMesh m) => m.Diffuse != null && m.Kind != 2 && !m.Tiled;
-    private bool IsTarget(GpuMesh m) => _isolate ? _chosen.Contains(m) : Paintable(m);
+    private bool IsTarget(GpuMesh m) => _isolate && !IsMaskTool(_tool) ? _chosen.Contains(m) : Paintable(m);
 
     // Nearest triangle under the mouse.
     private Hit? Raycast(Point at, Func<GpuMesh, bool> filter)

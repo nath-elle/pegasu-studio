@@ -150,3 +150,10 @@ MS-PL. Leitura de KN5 baseada em [AcTools](https://github.com/gro-ove/actools) (
 | `Controls` | Controles de interface reutilizáveis |
 | `Home` | Tela inicial |
 | `Tests` | Teste automático |
+
+## 0.9.1
+
+- Corrigido o fechamento ao abrir projeto ou skin salva em BC7.
+- Balde respeita as peças escolhidas; área do adesivo pode ser escolhida sem peça escolhida.
+- Espelho no teto e no capô; adesivo no meio não duplica em cima de si.
+- Menos travamentos ao aplicar e redimensionar objetos.

@@ -116,7 +116,9 @@ public partial class CarView
     // A click fills the part under the mouse, or all the chosen parts when it is one of them.
     private bool BucketDown(Point at)
     {
-        if (_renderer == null || Raycast(at, m => m.Diffuse != null) is not { } hit) return false;
+        if (_renderer == null) return false;
+        // With chosen parts only those can be filled, even behind another part.
+        if (Raycast(at, m => m.Diffuse != null && (!_isolate || _chosen.Contains(m))) is not { } hit) return false;
         var parts = _chosen.Contains(hit.Mesh) ? _chosen.ToList() : new List<GpuMesh> { hit.Mesh };
         if (_mirror && Counterparts(parts.Select(m => _renderer.Meshes.IndexOf(m)).ToArray()) is { } others)
             parts = parts.Concat(others.Select(i => _renderer.Meshes[i])).Distinct().ToList();

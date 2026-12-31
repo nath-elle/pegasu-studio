@@ -26,7 +26,6 @@ public partial class CarView
         _session.Resolve = Resolve;
         _session.Occluders = () => _renderer?.Meshes ?? (IReadOnlyList<GpuMesh>)Array.Empty<GpuMesh>();
         _paintLayer = null;
-        _session.Caching = IsMaskTool(_tool);
         App.ReleaseMemory();
         _renderer?.SetSkin(SkinFolder);
         _unsupported.Clear();

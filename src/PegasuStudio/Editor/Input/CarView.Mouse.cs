@@ -17,7 +17,7 @@ public partial class CarView
         if (_tool is Tool.Transform or Tool.Guide) return;
         if (_tool == Tool.Line && _lineDraft) { _preview.Active = false; return; }
         var show = _tool is not (Tool.Navigate or Tool.Picker or Tool.Bucket) && (_tool != Tool.Image || _picture != null)
-            && (!_isolate || _chosen.Count > 0);
+            && (!_isolate || _chosen.Count > 0 || IsMaskTool(_tool));
         if (_tool == Tool.Cut && _cutBox) show = false; // the rectangle shows itself
         if (show && Raycast(at, IsTarget) is { } hit)
         {

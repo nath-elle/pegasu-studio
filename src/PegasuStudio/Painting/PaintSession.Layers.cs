@@ -31,7 +31,7 @@ public sealed partial class PaintSession
                     buffers[name] = new Pixels(old.Width, old.Height, data).ResizePaint(doc.Width, doc.Height).Data;
         }
         foreach (var layer in Layers) { layer.Raster.Clear(); layer.RasterTiles.Clear(); }
-        _cache?.Clear();
+        ForgetDrawn();
         _history.Clear();
         Position = 0;
         foreach (var layer in Layers) Refresh(layer);

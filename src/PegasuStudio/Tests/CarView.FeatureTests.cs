@@ -186,6 +186,12 @@ public partial class CarView
         check(other.Center.X == -1 && MathF.Abs(mine.Item1 - theirs.Item1) < 0.001f && MathF.Abs(mine.Item2 - theirs.Item2) < 0.001f,
             $"mirrored copy keeps the tilt ({mine} {theirs})");
 
+        var onTop = Mirrored(tilted with
+        {
+            Center = new System.Numerics.Vector3(0.5f, 1.2f, 0), Normal = System.Numerics.Vector3.UnitY, Up = -System.Numerics.Vector3.UnitX
+        });
+        check(onTop.Up.X == 1, "on the roof the copy mirrors towards the other side");
+
         // Outline and shadow around an object.
         int Count(Color color)
         {

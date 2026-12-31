@@ -19,13 +19,44 @@ public sealed partial class PaintSession
     public (Layer Layer, int Index)? Ghost;
 
     // While a mask is being painted, the objects are not computed again for every step.
-    private Dictionary<Decal, List<(PaintDocument, Dictionary<int, RasterTile>)>>? _cache;
-    public bool Caching { set => _cache = value ? _cache ?? new() : null; }
+    // Drawn objects are kept: changing one does not draw all the others again. Limited, oldest first out.
+    private const long CacheBudget = 256L << 20;
+    private readonly record struct Drawn(Decal Key, List<(PaintDocument, Dictionary<int, RasterTile>)> Tiles, long Bytes);
+    private readonly Dictionary<Decal, LinkedListNode<Drawn>> _cache = new();
+    private readonly LinkedList<Drawn> _recentlyDrawn = new();
+    private long _cachedBytes;
+
+    private void ForgetDrawn()
+    {
+        _cache.Clear();
+        _recentlyDrawn.Clear();
+        _cachedBytes = 0;
+    }
+
+    private void Keep(Decal key, List<(PaintDocument, Dictionary<int, RasterTile>)> tiles)
+    {
+        const int perTile = PaintDocument.Tile * PaintDocument.Tile * 8; // pixels and where they come from
+        var bytes = tiles.Sum(t => (long)t.Item2.Count * perTile);
+        if (bytes == 0 || bytes > CacheBudget) return;
+        _cache[key] = _recentlyDrawn.AddLast(new Drawn(key, tiles, bytes));
+        _cachedBytes += bytes;
+        while (_cachedBytes > CacheBudget && _recentlyDrawn.First is { } oldest)
+        {
+            _recentlyDrawn.RemoveFirst();
+            _cache.Remove(oldest.Value.Key);
+            _cachedBytes -= oldest.Value.Bytes;
+        }
+    }
 
     private List<(PaintDocument, Dictionary<int, RasterTile>)> TilesOf(Decal decal)
     {
         var key = decal with { Mask = null };
-        if (_cache != null && _cache.TryGetValue(key, out var known)) return known;
+        if (_cache.TryGetValue(key, out var known))
+        {
+            _recentlyDrawn.Remove(known);
+            _recentlyDrawn.AddLast(known);
+            return known.Value.Tiles;
+        }
         var result = new List<(PaintDocument, Dictionary<int, RasterTile>)>();
         Shield? shield = null;
         if (decal.Front && Occluders != null)
@@ -39,7 +70,7 @@ public sealed partial class PaintSession
                 var tiles = Rasterize(decal, target, shield);
                 if (tiles.Count > 0) result.Add((target.Document, tiles));
             }
-        if (_cache != null) _cache[key] = result;
+        Keep(key, result);
         return result;
     }
 

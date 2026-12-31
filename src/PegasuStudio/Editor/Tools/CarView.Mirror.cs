@@ -26,11 +26,13 @@ public partial class CarView
             mask = new ObjectMask(mask.Width, mask.Height, data);
         }
         // Texts and logos keep the same tilt on screen; everything else is a true mirror image.
-        var up = image && !decal.Reversed && !decal.Follow ? Symmetry.SameTilt(decal.Up, decal.Normal) : Symmetry.Across(decal.Up);
+        // Only on the sides: seen from above (roof, hood) the two halves are expected to mirror each other.
+        var upright = image && !decal.Reversed && !decal.Follow && MathF.Abs(Vector3.Normalize(decal.Normal).Y) < 0.8f;
+        var up = upright ? Symmetry.SameTilt(decal.Up, decal.Normal) : Symmetry.Across(decal.Up);
         return decal with
         {
             Center = Symmetry.Across(decal.Center), Normal = Symmetry.Across(decal.Normal), Up = up,
-            Angle = !image || decal.Reversed || decal.Follow ? -decal.Angle : decal.Angle,
+            Angle = upright ? decal.Angle : -decal.Angle,
             Flip = image && decal.Reversed ? !decal.Flip : decal.Flip,
             Fx = !image || decal.Reversed ? decal.Fx?.Mirrored() : decal.Fx, Mask = mask, Parts = Counterparts(decal.Parts)
         };

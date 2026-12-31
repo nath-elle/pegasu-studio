@@ -62,6 +62,12 @@ public partial class CarView
 
     private static void CheckCompression(Action<bool, string> check)
     {
+        // A texture of the size the program really saves: reading it back used to end the program.
+        var big = new byte[2048 * 2048 * 4];
+        Array.Fill(big, (byte)200);
+        var read = Bc7.Decode(Bc7.Encode(new Pixels(2048, 2048, big)), 0, 2048, 2048);
+        check(read != null && read.Data[^2] == 200, "large compressed texture is read back");
+
         // Gradient, hard edges and two alpha levels, opaque in the upper half.
         var data = new byte[64 * 64 * 4];
         for (var y = 0; y < 64; y++)

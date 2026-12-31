@@ -173,6 +173,8 @@ internal static class Bc7
         if (start + (long)Size(width, height) > file.Length) return null;
         var o = new byte[width * height * 4];
         var pos = start;
+        // Outside the loop: stack memory is only given back when the method returns.
+        Span<int> ends = stackalloc int[8];
         for (var by = 0; by < height; by += 4)
         for (var bx = 0; bx < width; bx += 4, pos += 16)
         {
@@ -186,7 +188,6 @@ internal static class Bc7
                 position += bits;
                 return (int)(value & ((1UL << bits) - 1));
             }
-            Span<int> ends = stackalloc int[8];
             for (var i = 0; i < 8; i++) ends[i] = Get(7) << 1;
             int p0 = Get(1), p1 = Get(1);
             for (var k = 0; k < 4; k++) { ends[k * 2] |= p0; ends[k * 2 + 1] |= p1; }
