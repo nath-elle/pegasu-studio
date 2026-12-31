@@ -324,6 +324,12 @@ public partial class CarView
             return _session.Documents[hit.Mesh.Diffuse!].Sample(hit.Uv);
         }
         var teal = Color.FromRgb(0, 128, 128);
+        // A surface 4 cm further out on the other side, as on an uneven car.
+        static Vector3? Uneven(Vector3 from, Vector3 way) => way.X > 0 ? new Vector3(1, 0, 0) : new Vector3(-1.04f, 0, 0);
+        check(Symmetry.OntoSurface(new Vector3(1, 0, 0), Vector3.UnitX, Uneven) == new Vector3(-1.04f, 0, 0),
+            "copy follows the surface of an uneven car");
+        check(Symmetry.OntoSurface(new Vector3(1, 0, 0), Vector3.UnitX, (f, w) => new Vector3(f.X > 0 ? 1 : -1, 0, 0)) == new Vector3(-1, 0, 0),
+            "copy stays mirrored on an even car");
         _mirror = true;
         SetTool(Tool.Brush);
         SetSize(0.1);

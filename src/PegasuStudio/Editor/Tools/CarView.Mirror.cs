@@ -31,7 +31,7 @@ public partial class CarView
         var up = upright ? Symmetry.SameTilt(decal.Up, decal.Normal) : Symmetry.Across(decal.Up);
         return decal with
         {
-            Center = Symmetry.Across(decal.Center), Normal = Symmetry.Across(decal.Normal), Up = up,
+            Center = Symmetry.OntoSurface(decal.Center, decal.Normal, (from, way) => Cast(from, way, Paintable)?.Point), Normal = Symmetry.Across(decal.Normal), Up = up,
             Angle = upright ? decal.Angle : -decal.Angle,
             Flip = image && decal.Reversed ? !decal.Flip : decal.Flip,
             Fx = !image || decal.Reversed ? decal.Fx?.Mirrored() : decal.Fx, Mask = mask, Parts = Counterparts(decal.Parts)

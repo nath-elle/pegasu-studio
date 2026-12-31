@@ -8,6 +8,22 @@ public static class Symmetry
 {
     public static Vector3 Across(Vector3 v) => new(-v.X, v.Y, v.Z);
 
+    private const float Touching = 0.006f, Search = 0.2f;
+
+    /// <summary>
+    /// Cars are not always symmetric. When the original rests on a surface but its mirrored spot does not,
+    /// the copy goes onto the surface found there along the same direction, up to 20 cm away.
+    /// </summary>
+    public static Vector3 OntoSurface(Vector3 original, Vector3 normal, Func<Vector3, Vector3, Vector3?> cast)
+    {
+        normal = Vector3.Normalize(normal);
+        var there = Across(original);
+        var out_ = Across(normal);
+        bool Rests(Vector3 point, Vector3 way) => cast(point + way * Touching, -way) is { } hit && Vector3.Distance(hit, point) <= 2 * Touching;
+        if (!Rests(original, normal) || Rests(there, out_)) return there;
+        return cast(there + out_ * Search, -out_) is { } found && Vector3.Distance(found, there) <= Search ? found : there;
+    }
+
     public static Segment Across(in Segment segment)
     {
         var s = segment.Stamp;

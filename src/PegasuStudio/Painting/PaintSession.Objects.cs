@@ -57,21 +57,45 @@ public sealed partial class PaintSession
             _recentlyDrawn.AddLast(known);
             return known.Value.Tiles;
         }
-        var result = new List<(PaintDocument, Dictionary<int, RasterTile>)>();
+        var result = Prepare(decal)();
+        Keep(key, result);
+        return result;
+    }
+
+    // What needs the editor (parts, textures, shield) is gathered here; the returned work only computes pixels.
+    private Func<List<(PaintDocument, Dictionary<int, RasterTile>)>> Prepare(Decal decal)
+    {
         Shield? shield = null;
         if (decal.Front && Occluders != null)
         {
             var s = decal.ToStamp();
             shield = Shield.Build(Occluders(), s.Center, s.Normal, s.Right, s.Up, s.Reach, s.Depth);
         }
-        if (Resolve != null)
-            foreach (var target in Resolve(decal))
-            {
-                var tiles = Rasterize(decal, target, shield);
-                if (tiles.Count > 0) result.Add((target.Document, tiles));
-            }
-        Keep(key, result);
-        return result;
+        var targets = Resolve?.Invoke(decal).ToList() ?? new List<DecalTarget>();
+        return () => targets.Select(t => (t.Document, Tiles: Rasterize(decal, t, shield)))
+            .Where(t => t.Tiles.Count > 0).Select(t => (t.Document, t.Tiles)).ToList();
+    }
+
+    // Draws the next objects that are missing at the same time, one per processor core.
+    private void DrawAhead(Layer layer, int from, Func<int, bool> shown,
+        Dictionary<Decal, List<(PaintDocument, Dictionary<int, RasterTile>)>> ready)
+    {
+        var keys = new List<Decal>();
+        var work = new List<Func<List<(PaintDocument, Dictionary<int, RasterTile>)>>>();
+        for (var i = from; i < layer.Objects.Count && keys.Count < Environment.ProcessorCount; i++)
+        {
+            var key = layer.Objects[i] with { Mask = null };
+            if (!shown(i) || ready.ContainsKey(key) || _cache.ContainsKey(key) || keys.Contains(key)) continue;
+            keys.Add(key);
+            work.Add(Prepare(layer.Objects[i]));
+        }
+        var results = new List<(PaintDocument, Dictionary<int, RasterTile>)>[work.Count];
+        Parallel.For(0, work.Count, i => results[i] = work[i]());
+        for (var i = 0; i < work.Count; i++)
+        {
+            ready[keys[i]] = results[i];
+            Keep(keys[i], results[i]);
+        }
     }
 
     /// <summary>Whether a new object would land on brush paint that sits above the other objects.</summary>
@@ -111,12 +135,16 @@ public sealed partial class PaintSession
             raster.Clear();
         }
 
+        bool Shown(int i) => layer.Objects[i].Visible && !(Lifted is { } up && up.Layer == layer && up.Index == i);
+        var ready = new Dictionary<Decal, List<(PaintDocument, Dictionary<int, RasterTile>)>>();
         for (var i = 0; i < layer.Objects.Count; i++)
         {
             var decal = layer.Objects[i];
-            if (!decal.Visible || (Lifted is { } up && up.Layer == layer && up.Index == i)) continue;
+            if (!Shown(i)) continue;
             var ghost = Ghost is { } g && g.Layer == layer && g.Index == i ? 0.3f : 0;
-            foreach (var (doc, tiles) in TilesOf(decal))
+            var key = decal with { Mask = null };
+            if (!ready.ContainsKey(key) && !_cache.ContainsKey(key)) DrawAhead(layer, i, Shown, ready);
+            foreach (var (doc, tiles) in ready.TryGetValue(key, out var drawn) ? drawn : TilesOf(decal))
             {
                 var raster = DataOf(layer.Raster, doc);
                 foreach (var (index, tile) in tiles)
