@@ -19,6 +19,7 @@ public partial class CarView
         void Check(bool ok, string what)
         {
             Say((ok ? "ok   " : "FAIL ") + what);
+            Say("print " + Print());
             if (!ok) throw new InvalidOperationException(what);
         }
         async Task Wait(int milliseconds = 500) => await Task.Delay(milliseconds);
