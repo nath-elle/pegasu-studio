@@ -45,7 +45,7 @@ public static class Adjuster
                 for (var k = 0; k < 3; k++) data[at + k] = (byte)Math.Clamp(grey + (c[k] - grey) * (1 + look.Saturation) + 0.5f, 0, 255);
             }
         });
-        return new Picture($"{source.Id}@colours", source.File, new Pixels(w, h, data));
+        return new Picture(source.Id, source.File, new Pixels(w, h, data));
     }
 }
 
@@ -113,6 +113,6 @@ public static class Bender
                 data[at + 3] = (byte)(a * cover + 0.5);
             }
         });
-        return new Picture($"{source.Id}@{degrees}@{largest}", source.File, new Pixels(width, height, data));
+        return new Picture(source.Id, source.File, new Pixels(width, height, data));
     }
 }

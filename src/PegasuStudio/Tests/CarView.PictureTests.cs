@@ -188,6 +188,12 @@ public partial class CarView
         check(Seen(left).R is > 60 and < 200, $"image stamped with brightness reaches the texture ({Seen(left)})");
         Undo();
         SetLook(Adjustments[0].Set, 0);
+        SetBend(60);
+        PaintDown(at);
+        PaintUp();
+        check(_session.ActiveLayer.Objects[^1].Asset == _asset, "curved image keeps pointing at its file");
+        Undo();
+        SetBend(0);
         SetTool(Tool.Transform);
         Deselect();
         Grab(left);
