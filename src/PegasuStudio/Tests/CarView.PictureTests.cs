@@ -175,6 +175,23 @@ public partial class CarView
         check(_session.Position == steps + 1 && Yellow(Seen(right)) && !Yellow(Seen(left)), "object flipped");
         Undo();
         check(Yellow(Seen(left)) && !Yellow(Seen(right)), "flip undone");
+        // Brightness, on a placed image and on one stamped with it already set.
+        SetLook(Adjustments[0].Set, -0.4f);
+        CommitDraft();
+        check(Seen(left).R is > 60 and < 200, $"brightness of a placed image reaches the texture ({Seen(left)})");
+        Undo();
+        Deselect();
+        SetTool(Tool.Image);
+        SetLook(Adjustments[0].Set, -0.4f);
+        PaintDown(at);
+        PaintUp();
+        check(Seen(left).R is > 60 and < 200, $"image stamped with brightness reaches the texture ({Seen(left)})");
+        Undo();
+        SetLook(Adjustments[0].Set, 0);
+        SetTool(Tool.Transform);
+        Deselect();
+        Grab(left);
+        PaintUp();
         var width = SelectedDecal!.Width;
         SetWidth(width / 4);
         check(Math.Abs(SelectedDecal!.Width - width / 4) < 1e-4f && !Yellow(Seen(left)), "object resized by number");

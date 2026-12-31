@@ -114,7 +114,7 @@ public partial class CarView
         if (decal.Text != null) decal = decal with { Name = TextName(decal.Text) };
         var placed = new List<Decal> { decal };
         // Something in the middle of the car would only land on top of itself.
-        var apart = _tool is Tool.Brush or Tool.Line ? decal.Width / 4 : decal.Width * 0.45f;
+        var apart = _tool is Tool.Brush or Tool.Line ? decal.Width / 4 : MathF.Min(decal.Width * 0.15f, 0.05f);
         if (_mirror && (MathF.Abs(decal.Center.X) > apart || MathF.Abs(decal.Normal.X) > 0.5f))
         {
             placed[0] = decal = decal with { Pair = Guid.NewGuid().ToString("N"), Reversed = _mirrorReversed || _tool is Tool.Brush or Tool.Line };
