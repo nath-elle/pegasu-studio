@@ -231,7 +231,15 @@ public partial class CarView
         var partner = list[_selectedIndex].Loose ? -1 : PartnerOf(list, _selectedIndex);
         list.RemoveAt(_selectedIndex);
         if (partner >= 0) list.RemoveAt(partner > _selectedIndex ? partner - 1 : partner);
-        _session.SetObjects(_selectedLayer, list, L.T("Apagar objeto", "Delete object"));
+        var label = L.T("Apagar objeto", "Delete object");
+        // A layer that only held this object goes with it; undo brings both back.
+        if (list.Count == 0 && _session.Layers.Count > 1 && !_selectedLayer.Data.Values.Any(m => m.Painted())
+            && !_selectedLayer.Top.Values.Any(m => m.Painted()))
+        {
+            _session.Active = _session.Layers.IndexOf(_selectedLayer);
+            _session.RemoveActive(label);
+        }
+        else _session.SetObjects(_selectedLayer, list, label);
         _selectedLayer = null;
         _preview.Active = false;
         _changedSinceAutosave = _redraw = true;

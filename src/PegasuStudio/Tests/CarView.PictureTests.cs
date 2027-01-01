@@ -175,6 +175,21 @@ public partial class CarView
         check(_session.Position == steps + 1 && Yellow(Seen(right)) && !Yellow(Seen(left)), "object flipped");
         Undo();
         check(Yellow(Seen(left)) && !Yellow(Seen(right)), "flip undone");
+        var layered = _session.Layers.Count;
+        SetTool(Tool.Image);
+        PaintDown(at + new System.Windows.Vector(0, 60));
+        PaintUp();
+        check(_session.Layers.Count == layered + 1 && _session.ActiveLayer.Objects.Count == 1, "each object gets its own layer");
+        SetTool(Tool.Transform);
+        DeleteSelected();
+        check(_session.Layers.Count == layered, "its layer leaves with a deleted object");
+        Undo();
+        check(_session.Layers.Count == layered + 1, "deleted object and layer come back");
+        Undo();
+        Deselect();
+        Grab(left);
+        PaintUp();
+
         // Brightness, on a placed image and on one stamped with it already set.
         SetLook(Adjustments[0].Set, -0.4f);
         CommitDraft();
