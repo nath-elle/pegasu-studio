@@ -43,6 +43,7 @@ public partial class CarView
     {
         CommitDraft();
         _paintLayer = null;
+        if (_chosenLayer != layer) _chosenLayer = null;
         _selectedLayer = layer;
         _selectedIndex = index;
         _session.Active = _session.Layers.IndexOf(layer);

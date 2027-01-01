@@ -53,13 +53,15 @@ public partial class CarView
             return true;
         }
         if (Raycast(at, IsTarget) is not { } hit) return false;
-        if (!_session.ActiveLayer.Visible) return true;
+        if (Chosen is { Visible: false }) return true;
 
         if (_tool is Tool.Brush or Tool.Eraser)
         {
             var stamp = StampAt(hit);
             _strokePath.Clear();
-            _session.Begin();
+            if (_tool == Tool.Eraser) AimEraser(hit);
+            _session.Begin(_tool == Tool.Eraser ? null : PaintLayerFor());
+            if (!_session.ActiveLayer.Visible) { _session.End(ToolName(_tool)); return true; }
             _painting = true;
             _lastPoint = stamp.Center;
             _lastPaint = _before = at;

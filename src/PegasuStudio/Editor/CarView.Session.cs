@@ -62,6 +62,18 @@ public partial class CarView
         _hex.LostFocus += (_, _) => FromHex();
         _layerName.KeyDown += (_, e) => { if (e.Key == Key.Enter) Rename(); };
         _layerName.LostFocus += (_, _) => Rename();
+        // A second click on the chosen layer, or a click on empty space, lets go of it.
+        _layerList.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            var at = e.OriginalSource as DependencyObject;
+            while (at != null && at is not ListBoxItem && at != _layerList && at is not System.Windows.Controls.Primitives.ScrollBar)
+                at = at is Visual ? VisualTreeHelper.GetParent(at) : LogicalTreeHelper.GetParent(at);
+            if (at != _layerList && !(at is ListBoxItem { Tag: Layer layer } && layer == Chosen)) return;
+            // The eye of a layer keeps its own click.
+            if (e.OriginalSource is TextBlock { Cursor: not null }) return;
+            e.Handled = at != _layerList;
+            ChooseLayer(null);
+        };
         _layerList.SelectionChanged += (_, _) =>
         {
             if (_filling || _layerList.SelectedItem is not ListBoxItem item) return;
@@ -77,10 +89,9 @@ public partial class CarView
                 }
                 else if (tag is Layer only && _session.Layers.Contains(only))
                 {
-                    _session.Active = _session.Layers.IndexOf(only);
                     _selectedLayer = null;
                     _redraw = true;
-                    FillLayers();
+                    ChooseLayer(only);
                     FillAdjust();
                 }
             });

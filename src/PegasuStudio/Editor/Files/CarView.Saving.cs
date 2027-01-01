@@ -21,6 +21,7 @@ public partial class CarView
         _draft = null;
         _settle.Stop();
         _selectedLayer = null;
+        _chosenLayer = null;
         _lineDraft = _editingLine = false;
         _session = session;
         _session.Resolve = Resolve;

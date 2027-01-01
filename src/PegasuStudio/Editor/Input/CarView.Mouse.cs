@@ -144,6 +144,7 @@ public partial class CarView
         if (e.Key == Key.Escape)
         {
             if (Adjusting || _paintLayer != null) Deselect();
+            else if (Chosen != null) ChooseLayer(null);
             else if (IsStamp(_tool)) Disarm();
             e.Handled = true;
             return;

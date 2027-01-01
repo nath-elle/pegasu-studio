@@ -129,7 +129,7 @@ public partial class CarView
                 "This part uses a repeated or transparent texture, which cannot be painted yet."));
             return true;
         }
-        _session.Begin();
+        _session.Begin(PaintLayerFor());
         foreach (var group in parts.GroupBy(m => m.Diffuse!, StringComparer.OrdinalIgnoreCase))
             if (DocumentFor(group.Key) is { } doc)
                 _session.Fill(doc, group.ToList(), _color, (float)_opacity, _bucketTint ? 1 : 0);

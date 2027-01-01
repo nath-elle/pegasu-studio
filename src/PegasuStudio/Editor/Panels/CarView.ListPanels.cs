@@ -27,12 +27,21 @@ public partial class CarView
         var bottom = new StackPanel();
         bottom.Children.Add(Fresh(_layerName));
         var buttons = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-        buttons.Children.Add(Ui.Button("＋", () => Change(s => s.AddLayer(new Layer { Name = L.T("Camada ", "Layer ") + (s.Layers.Count + 1) },
-            L.T("Nova camada", "New layer"))), false, L.T("Nova camada", "New layer")));
-        buttons.Children.Add(Ui.Button("▲", () => Change(s => s.MoveActive(1, L.T("Subir camada", "Layer up"))), false, L.T("Subir", "Up")));
-        buttons.Children.Add(Ui.Button("▼", () => Change(s => s.MoveActive(-1, L.T("Descer camada", "Layer down"))), false, L.T("Descer", "Down")));
+        buttons.Children.Add(Ui.Button("＋", () =>
+        {
+            var layer = new Layer { Name = L.T("Camada ", "Layer ") + (_session.Layers.Count + 1) };
+            Change(s => s.AddLayer(layer, L.T("Nova camada", "New layer")));
+            ChooseLayer(layer);
+        }, false, L.T("Nova camada", "New layer")));
+        var up = Ui.Button("▲", () => Change(s => s.MoveActive(1, L.T("Subir camada", "Layer up"))), false, L.T("Subir", "Up"));
+        var down = Ui.Button("▼", () => Change(s => s.MoveActive(-1, L.T("Descer camada", "Layer down"))), false, L.T("Descer", "Down"));
+        buttons.Children.Add(up);
+        buttons.Children.Add(down);
         buttons.Children.Add(Ui.Button(L.T("Preencher", "Fill"), Fill, false, L.T("Cobre a textura com a cor atual", "Covers the texture with the current colour")));
-        buttons.Children.Add(Ui.Button("✕", () => Change(s => s.RemoveActive(L.T("Apagar camada", "Delete layer"))), false, L.T("Apagar camada", "Delete layer")));
+        var delete = Ui.Button("✕", () => Change(s => s.RemoveActive(L.T("Apagar camada", "Delete layer"))), false, L.T("Apagar camada", "Delete layer"));
+        buttons.Children.Add(delete);
+        _needsLayer.Clear();
+        _needsLayer.AddRange(new UIElement[] { up, down, delete, _layerName, _layerOpacity });
         bottom.Children.Add(buttons);
         DockPanel.SetDock(bottom, Dock.Bottom);
         _layersBody.Children.Add(bottom);
@@ -92,7 +101,7 @@ public partial class CarView
             row.Children.Add(new TextBlock { Text = layer.Name, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 90, TextTrimming = TextTrimming.CharacterEllipsis });
             var header = new ListBoxItem { Content = row, Tag = layer };
             _layerList.Items.Add(header);
-            if (i == _session.Active) _layerList.SelectedItem = header;
+            if (layer == Chosen) _layerList.SelectedItem = header;
 
             for (var o = layer.Objects.Count - 1; o >= 0; o--)
             {
@@ -126,8 +135,9 @@ public partial class CarView
                 if (Adjusting && layer == _selectedLayer && o == _selectedIndex) _layerList.SelectedItem = item;
             }
         }
-        _layerName.Text = _session.ActiveLayer.Name;
-        _layerOpacity.Value = _session.ActiveLayer.Opacity;
+        _layerName.Text = Chosen?.Name ?? "";
+        _layerOpacity.Value = Chosen?.Opacity ?? 1;
+        foreach (var control in _needsLayer) control.IsEnabled = Chosen != null;
 
         _historyList.Items.Clear();
         _historyList.Items.Add(L.T("Início", "Start"));

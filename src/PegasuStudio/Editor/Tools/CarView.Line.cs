@@ -145,7 +145,7 @@ public partial class CarView
         Vector3? last = null;
         _strokePath.Clear();
         var before = _session.Position > 0 ? _session.History[_session.Position - 1] : null;
-        _session.Begin();
+        _session.Begin(PaintLayerFor());
         for (var i = 0; i <= steps; i++)
         {
             var t = (double)i / steps;

@@ -108,9 +108,6 @@ public partial class CarView
         if (_cutOnPlace) SetTool(Tool.Cut);
     }
 
-    private static bool Empty(Layer layer) => layer.Visible && layer.Objects.Count == 0
-        && !layer.Data.Values.Any(m => m.Painted()) && !layer.Top.Values.Any(m => m.Painted());
-
     // Puts a new object in place, and its mirrored copy when mirroring.
     private void AddObjects(Decal decal, string name)
     {
@@ -123,14 +120,24 @@ public partial class CarView
             placed[0] = decal = decal with { Pair = Guid.NewGuid().ToString("N"), Reversed = _mirrorReversed || _tool is Tool.Brush or Tool.Line };
             placed.Add(Mirrored(decal));
         }
-        // One layer per object, as in other image editors. An empty layer, such as one just created, is used first.
-        var active = _session.ActiveLayer;
-        if (Empty(active)) _session.SetObjects(active, placed, ToolName(_tool));
+        var into = Chosen;
+        // Above paint that already covers this spot, the object needs a layer of its own.
+        if (into is { Visible: true } && !_session.CoversTopPaint(into, decal))
+        {
+            _session.Active = _session.Layers.IndexOf(into);
+            _session.SetObjects(into, into.Objects.Concat(placed), ToolName(_tool));
+        }
         else
         {
-            var layer = new Layer { Name = $"{name} {_session.Layers.Count}", Icon = decal.Shape, Color = decal.Color };
-            layer.Objects.AddRange(placed);
-            _session.AddObjectLayer(layer, ToolName(_tool));
+            _session.Active = into == null ? _session.Layers.Count - 1 : _session.Layers.IndexOf(into);
+            // An empty layer on top is used before another one is made.
+            if (into == null && Empty(_session.ActiveLayer)) _session.SetObjects(_session.ActiveLayer, placed, ToolName(_tool));
+            else
+            {
+                var layer = new Layer { Name = $"{name} {_session.Layers.Count}", Icon = decal.Shape, Color = decal.Color };
+                layer.Objects.AddRange(placed);
+                _session.AddObjectLayer(layer, ToolName(_tool));
+            }
         }
         _selectedLayer = _session.ActiveLayer;
         _selectedIndex = _selectedLayer.Objects.Count - placed.Count;

@@ -294,10 +294,21 @@ public partial class CarView
         // Brush and eraser in the same layer as the object.
         SetTool(Tool.Brush);
         SetColor(Color.FromRgb(10, 200, 200), true);
+        var holder = _session.Layers.Last(l => l.Objects.Count > 0);
         var count = _session.Layers.Count;
+        ChooseLayer(null);
         PaintDown(left);
         PaintUp();
-        check(_session.Layers.Count == count && Seen(left).Equals(Color.FromRgb(10, 200, 200)), "brush over object, same layer");
+        PaintDown(right);
+        PaintUp();
+        check(_session.Layers.Count == count + 1, "with no layer chosen strokes share one new paint layer");
+        Undo();
+        Undo();
+        check(_session.Layers.Count == count, "that paint layer is undone with its strokes");
+        ChooseLayer(holder);
+        PaintDown(left);
+        PaintUp();
+        check(_session.Layers.Count == count && Seen(left).Equals(Color.FromRgb(10, 200, 200)), "brush over object, chosen layer");
         SetTool(Tool.Eraser);
         SetSize(0.14);
         PaintDown(left);
